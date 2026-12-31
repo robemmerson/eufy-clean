@@ -4,7 +4,9 @@ The output image always spans exactly the map grid (``width`` x ``height``
 pixels at ``resolution`` cm each), Y-flipped so north is up, scaled uniformly.
 Nothing is cropped or padded, so a normalized point on the image maps straight
 back to the grid; ``MapData.room_id_at_normalized`` and
-``EufyCleanCoordinator.normalized_rects_to_quads_cm`` rely on that.
+``EufyCleanCoordinator.normalized_rects_to_quads_cm`` rely on that. An optional
+clockwise ``rotation`` turns the map itself (raster and every overlay position,
+see :func:`rotate_point`) while labels and markers are still drawn upright.
 
 Pipeline:
 
@@ -244,6 +246,23 @@ def _room_label_anchors(md: MapData) -> dict[int, tuple[float, float]]:
     return anchors
 
 
+def rotate_point(
+    x: float, y: float, width: float, height: float, rotation: int
+) -> tuple[float, float]:
+    """Turn a point on a ``width`` x ``height`` image (Y down) clockwise by ``rotation``.
+
+    ``rotation`` is 0, 90, 180 or 270 degrees; at 90 and 270 the turned image is
+    ``height`` x ``width``. ``-rotation % 360`` on the turned size undoes it.
+    """
+    if rotation == 90:
+        return height - y, x
+    if rotation == 180:
+        return width - x, height - y
+    if rotation == 270:
+        return y, width - x
+    return x, y
+
+
 def _font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
     try:
         return ImageFont.load_default(size=size)
@@ -256,8 +275,12 @@ def render_map(
     overlay: MapOverlay | None = None,
     *,
     max_px: int = 1024,
+    rotation: int = 0,
 ) -> bytes:
-    """Render ``md`` (+ ``overlay``) to PNG bytes whose long side is ``max_px``."""
+    """Render ``md`` (+ ``overlay``) to PNG bytes whose long side is ``max_px``.
+
+    ``rotation`` turns the map clockwise (0, 90, 180 or 270 degrees).
+    """
     overlay = overlay or MapOverlay()
     w, h = md.width, md.height
     if w <= 0 or h <= 0:
@@ -273,16 +296,21 @@ def render_map(
     k = cell * ss  # supersampled pixels per grid cell
     big_w, big_h = w * k, h * k
     out_w, out_h = max(1, round(w * out_scale)), max(1, round(h * out_scale))
+    turned = rotation in (90, 270)
+    big_size = (big_h, big_w) if turned else (big_w, big_h)
+    out_size = (out_h, out_w) if turned else (out_w, out_h)
 
     layer = _base_image(md, overlay).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-    layer = layer.resize((big_w, big_h), Image.Resampling.NEAREST)
-    vec = Image.new("RGBA", (big_w, big_h), _TRANSPARENT)
+    if rotation:
+        layer = layer.rotate(-rotation, expand=True)  # a lossless transpose
+    layer = layer.resize(big_size, Image.Resampling.NEAREST)
+    vec = Image.new("RGBA", big_size, _TRANSPARENT)
     draw = ImageDraw.Draw(vec)
     res = md.resolution or 5
 
     def g2s(gx: float, gy: float) -> tuple[float, float]:
         """Grid pixel (Y up) -> supersampled image pixel (Y down), cell centres."""
-        return (gx + 0.5) * k, (h - 0.5 - gy) * k
+        return rotate_point((gx + 0.5) * k, (h - 0.5 - gy) * k, big_w, big_h, rotation)
 
     def w2s(wx: float, wy: float) -> tuple[float, float]:
         return g2s((wx - md.origin_x) / res, (wy - md.origin_y) / res)
@@ -334,7 +362,7 @@ def render_map(
     out_px_per_ss = out_w / big_w
     marker = max(17 / res * k, 8 / out_px_per_ss)
 
-    marks = Image.new("RGBA", (big_w, big_h), _TRANSPARENT)
+    marks = Image.new("RGBA", big_size, _TRANSPARENT)
     draw = ImageDraw.Draw(marks)
 
     for ox, oy, _label in overlay.obstacles:
@@ -359,6 +387,8 @@ def render_map(
             # Googly eyes: an orange robot whose pupils look where it is heading.
             draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(*_ROBOT_BODY, 255), outline=(*_ROBOT_RING, 255), width=max(2, round(r * 0.22)))
             heading = overlay.robot_heading
+            if heading is not None:
+                heading -= math.radians(rotation)  # a clockwise turn of the map
             look = (math.cos(heading), -math.sin(heading)) if heading is not None else (0.0, 0.0)
             eye_r, pupil_r = r * 0.34, r * 0.17
             for side in (-1, 1):
@@ -374,9 +404,9 @@ def render_map(
     layer.alpha_composite(vec)
 
     def to_out(img: Image.Image) -> Image.Image:
-        if img.size == (out_w, out_h):
+        if img.size == out_size:
             return img
-        return img.resize((out_w, out_h), Image.Resampling.LANCZOS)
+        return img.resize(out_size, Image.Resampling.LANCZOS)
 
     image = to_out(layer)
 
@@ -388,7 +418,7 @@ def render_map(
             name = (md.room_names.get(rid) or "").strip()
             if not name:
                 continue
-            x, y = (gx + 0.5) * scale, (h - 0.5 - gy) * scale
+            x, y = rotate_point((gx + 0.5) * scale, (h - 0.5 - gy) * scale, w * scale, h * scale, rotation)
             bx0, by0, bx1, by1 = text.textbbox((0, 0), name, font=font)
             tw, th = bx1 - bx0, by1 - by0
             pad = max(2, round(th * 0.35))

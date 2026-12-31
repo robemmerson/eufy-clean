@@ -44,6 +44,10 @@ CONF_MAP_ID: Final = "map_id"
 # Per-map variant of CONF_MAP_ID: maps the map id the device reports to the
 # local map id to send, for robots with more than one map or a re-created map.
 CONF_MAP_IDS: Final = "map_ids"
+# Clockwise turn of the rendered map, in degrees. Labels and markers stay
+# upright; zones, map taps and calibration points follow the turn.
+CONF_MAP_ROTATION: Final = "map_rotation"
+MAP_ROTATIONS: Final = (0, 90, 180, 270)
 
 # Eufy API URLs
 EUFY_API_BASE_URL: Final = "https://api.eufylife.com"
