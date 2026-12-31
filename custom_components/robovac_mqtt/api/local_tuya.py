@@ -168,9 +168,10 @@ class LocalTuyaClient:
     async def send_command(self, dps: dict[str, Any], *, wait: bool = True) -> None:
         """Send a DPS write to the device.
 
-        ``wait=False`` skips waiting for the device's reply (which arrives as an
-        ordinary push for anything it acts on). Drive commands get no reply at all,
-        so waiting on them just stalls the next command by the socket timeout.
+        The device's reply carries the DPS it changed and is dispatched like a
+        push; it may not push them again for minutes. ``wait=False`` skips the
+        reply: drive commands get none, so waiting on them just stalls the next
+        command by the socket timeout.
 
         ``dps`` is a mapping of DPS index (string) to value matching the same
         format the MQTT and Cloud transports use. Values may be plain
@@ -185,15 +186,15 @@ class LocalTuyaClient:
             "Local Tuya %s: sending DPS %s", self.device_id, list(dps.keys())
         )
         # tinytuya's set_multiple_values takes {dp_index: value} where dp_index
-        # may be int or string. Returns a dict on success / error info dict on
-        # failure; we only care about exceptions.
+        # may be int or string. Returns the reply on success / error info dict
+        # on failure; only exceptions are errors here.
         try:
             async with self._dev_lock:
                 write = self._loop.run_in_executor(
                     None, partial(self._dev.set_multiple_values, dps, nowait=not wait)
                 )
                 try:
-                    await asyncio.shield(write)
+                    reply = await asyncio.shield(write)
                 except asyncio.CancelledError:
                     # Cancelling an await cannot stop its executor thread. Keep
                     # the socket lock until the write finishes before a brake,
@@ -207,6 +208,7 @@ class LocalTuyaClient:
             raise LocalTuyaError(
                 f"Failed to send local Tuya command to {self.device_id}: {e}"
             ) from e
+        self._dispatch(reply)
 
     async def _listen_loop(self) -> None:
         """Pump status() and receive() in the background, dispatching DPS pushes."""

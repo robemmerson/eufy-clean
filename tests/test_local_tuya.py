@@ -100,6 +100,27 @@ async def test_send_command_can_skip_the_reply_wait(patch_tinytuya, fake_dev):
 
 
 @pytest.mark.asyncio
+async def test_send_command_dispatches_the_reply(patch_tinytuya, fake_dev):
+    """The reply to a waited write carries the DPS it changed; the S1 Pro may not
+    push them again for minutes, so it is delivered like a push."""
+    client = LocalTuyaClient(device_id="dev1", local_key="k" * 16, host="1.2.3.4")
+    received: list[bytes] = []
+    client.set_on_message(received.append)
+    await client.connect()
+    try:
+        received.clear()
+        await client.send_command({"154": "BgoEIgIIAg=="})
+        fake_dev.set_multiple_values.return_value = None
+        await client.send_command({"155": "AggB"}, wait=False)
+    finally:
+        await client.disconnect()
+
+    assert [json.loads(json.loads(m)["payload"]) for m in received] == [
+        {"data": {"154": "BgoEIgIIAg=="}}
+    ]
+
+
+@pytest.mark.asyncio
 async def test_send_command_when_disconnected_raises(patch_tinytuya):
     """Sending without connect() must error so callers see the failure."""
     client = LocalTuyaClient(
