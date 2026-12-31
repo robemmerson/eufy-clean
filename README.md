@@ -117,8 +117,17 @@ The vacuum entity also exposes `error_codes` and `warn_codes`, the lists from th
 | Dock firmware version | Station FW |
 | Error code & description | Real-time |
 | Accessory life remaining | Filter and brushes; sensors, mop, cleaning tray, dust bag and sewage tank filter on models whose lifespan table lists them (hours) |
+| Schedules | Count of the robot's schedules, with each one's time, days and settings as attributes (G-Series, S1 Pro) |
 
 **Extended device info:** Serial number, MAC address, firmware version in the HA device panel.
+
+#### Schedules (S1 Pro)
+
+The S1 Pro also gets a **Schedule <ID>** switch for each schedule, to turn it on
+or off. Create and edit schedules in the Eufy app; a new one gets its switch when
+the robot next reports its list (when it is added or changed in the app). A
+deleted schedule's switch turns unavailable and can be removed from the entity
+settings. Times are the robot's local time.
 
 #### Current Room
 

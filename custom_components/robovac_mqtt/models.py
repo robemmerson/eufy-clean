@@ -120,7 +120,7 @@ class VacuumState:
     )
     auto_return: bool = False  # "Auto-Return Cleaning" toggle (DPS 135)
     activity_log_upload: bool = False  # Activity-log upload toggle (DPS 142)
-    schedules: list[dict[str, Any]] = field(default_factory=list)  # DPS 151 (read-only)
+    schedules: list[dict[str, Any]] = field(default_factory=list)  # DPS 151 / S1 Pro DPS 164
 
     # Device settings (from DPS 176 UnisettingResponse)
     wifi_signal: float = -100.0  # AP signal strength in dBm (converted from 0-100%)

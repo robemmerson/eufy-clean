@@ -42,6 +42,7 @@ from ..proto.cloud.control_pb2 import (
 from ..proto.cloud.map_edit_pb2 import MapEditRequest
 from ..proto.cloud.multi_maps_pb2 import MultiMapsManageRequest
 from ..proto.cloud.station_pb2 import AutoActionCfg, StationRequest
+from ..proto.cloud.timing_pb2 import TimerRequest
 from ..proto.cloud.undisturbed_pb2 import UndisturbedRequest
 from ..proto.cloud.unisetting_pb2 import UnisettingRequest
 from ..utils import encode, encode_message, encode_varint
@@ -441,6 +442,18 @@ def build_set_room_custom_command(
     return {DPS_MAP["MAP_EDIT_REQUEST"]: value}
 
 
+def build_set_schedule_enabled_command(schedule_id: int, active: bool) -> dict[str, str]:
+    """Build command to turn one robot schedule (timer) on or off."""
+    value = encode(
+        TimerRequest,
+        {
+            "method": TimerRequest.OPEN if active else TimerRequest.CLOSE,
+            "timer": {"id": {"value": schedule_id}},
+        },
+    )
+    return {DPS_MAP["TIMER"]: value}
+
+
 def build_reset_accessory_command(reset_type: int) -> dict[str, str]:
     """Build command to reset accessory usage."""
     value = encode(ConsumableRequest, {"reset_types": [reset_type]})
@@ -797,6 +810,10 @@ def build_command(
     if cmd == "set_auto_cfg":
         return build_set_auto_action_cfg_command(
             kwargs.get("cfg", {}), kwargs.get("reported", b"")
+        )
+    if cmd == "set_schedule_enabled":
+        return build_set_schedule_enabled_command(
+            int(kwargs["schedule_id"]), bool(kwargs.get("active", True))
         )
     if cmd == "reset_accessory":
         return build_reset_accessory_command(int(kwargs.get("reset_type", 0)))

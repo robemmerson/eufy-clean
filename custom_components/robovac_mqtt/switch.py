@@ -9,13 +9,13 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DOMAIN, is_s1_pro
 from .coordinator import EufyCleanCoordinator
 from .entity import API_TYPE_NOVEL, API_TYPE_SCALAR, filter_supported_entities
 
@@ -91,8 +91,37 @@ async def async_setup_entry(
                 ActivityLogSwitchEntity(coordinator),
             ]
         entities.extend(filter_supported_entities(coordinator, candidates))
+        if is_s1_pro(coordinator.device_model):
+            _add_schedule_switches(config_entry, coordinator, async_add_entities)
 
     async_add_entities(entities)
+
+
+def _add_schedule_switches(
+    config_entry: ConfigEntry,
+    coordinator: EufyCleanCoordinator,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Add a switch for each robot schedule as it first appears.
+
+    The schedule list (DPS 164) arrives after setup, and schedules are added in
+    the Eufy app, so the switches cannot all be known when the platform loads.
+    """
+    known: set[int] = set()
+
+    @callback
+    def _check() -> None:
+        new = [
+            ScheduleSwitchEntity(coordinator, entry["id"])
+            for entry in coordinator.data.schedules
+            if entry["id"] not in known
+        ]
+        if new:
+            known.update(entity.schedule_id for entity in new)
+            async_add_entities(new)
+
+    config_entry.async_on_unload(coordinator.async_add_listener(_check))
+    _check()
 
 
 def _uses_collect_dust_v1(cfg: dict[str, Any]) -> bool:
@@ -557,3 +586,63 @@ class ActivityLogSwitchEntity(_ScalarToggleSwitchEntity):
         self._attr_name = "Activity Log Upload"
         self._attr_icon = "mdi:upload"
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
+
+
+class ScheduleSwitchEntity(CoordinatorEntity[EufyCleanCoordinator], SwitchEntity):
+    """Turn one robot schedule on or off; the schedule itself is edited in the app."""
+
+    def __init__(self, coordinator: EufyCleanCoordinator, schedule_id: int) -> None:
+        """Initialize the schedule switch."""
+        super().__init__(coordinator)
+        self.schedule_id = schedule_id
+        self._attr_unique_id = f"{coordinator.device_id}_schedule_{schedule_id}"
+        self._attr_has_entity_name = True
+        self._attr_name = f"Schedule {schedule_id}"
+        self._attr_icon = "mdi:calendar-clock"
+        self._attr_entity_category = EntityCategory.CONFIG
+        self._attr_device_info = coordinator.device_info
+
+    def _entry(self) -> dict[str, Any] | None:
+        return next(
+            (e for e in self.coordinator.data.schedules if e["id"] == self.schedule_id),
+            None,
+        )
+
+    @property
+    def available(self) -> bool:
+        """Unavailable once the schedule is deleted in the app."""
+        return super().available and self._entry() is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return true if the schedule is on."""
+        entry = self._entry()
+        return entry["enabled"] if entry is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Show what the schedule runs and when."""
+        entry = self._entry()
+        return {k: v for k, v in entry.items() if k not in ("id", "enabled")} if entry else None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the schedule on."""
+        await self._set_state(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the schedule off."""
+        await self._set_state(False)
+
+    async def _set_state(self, state: bool) -> None:
+        """Send the change and show it straight away; the robot's reply confirms it."""
+        command = self.coordinator.build_device_command(
+            "set_schedule_enabled", schedule_id=self.schedule_id, active=state
+        )
+        await self.coordinator.async_send_command(command)
+        schedules = [
+            {**e, "enabled": state} if e["id"] == self.schedule_id else e
+            for e in self.coordinator.data.schedules
+        ]
+        self.coordinator.async_set_updated_data(
+            replace(self.coordinator.data, schedules=schedules)
+        )

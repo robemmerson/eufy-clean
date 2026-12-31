@@ -26,6 +26,8 @@ from ..const import (
     HEIGHT_DETECTION_MODES,
     KNOWN_UNPROCESSED_DPS,
     MOP_WATER_LEVEL_NAMES,
+    SCHEDULE_ACTION_NAMES,
+    SCHEDULE_DAYS,
     STATION_WATER_LEVEL_NAMES,
     TRIGGER_SOURCE_NAMES,
     WORK_MODE_NAMES,
@@ -48,6 +50,7 @@ from ..proto.cloud.multi_maps_pb2 import MultiMapsManageResponse
 from ..proto.cloud.scene_pb2 import SceneResponse
 from ..proto.cloud.station_pb2 import AutoActionCfg, StationResponse
 from ..proto.cloud.stream_pb2 import RoomParams
+from ..proto.cloud.timing_pb2 import TimerResponse
 from ..proto.cloud.undisturbed_pb2 import UndisturbedResponse
 from ..proto.cloud.unisetting_pb2 import UnisettingResponse
 from ..proto.cloud.universal_data_pb2 import UniversalDataResponse
@@ -163,6 +166,42 @@ def _decode_raw_varints(data: bytes) -> dict[int, int | bytes]:
         else:
             break
     return fields
+
+
+def _parse_timer_schedules(
+    response: TimerResponse, rooms: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Turn a TimerResponse (the robot's full schedule list) into read-only entries.
+
+    Times are the robot's local time. week_bits: bit 0 = Sunday ... bit 6 = Saturday.
+    """
+    room_names = {r.get("id"): r.get("name") for r in rooms}
+    out: list[dict[str, Any]] = []
+    for timer in response.timers:
+        action = timer.action.WhichOneof("Param")
+        params = getattr(timer.action, action) if action else None
+        general = params.general if params is not None and params.HasField("general") else None
+        timing = timer.desc.timing
+        week_bits = timer.desc.cycle.week_bits
+        entry: dict[str, Any] = {
+            "id": timer.id.value,
+            "enabled": timer.status.opened,
+            "time": f"{timing.hours:02d}:{timing.minutes:02d}",
+            "days": ", ".join(
+                day for n, day in enumerate(SCHEDULE_DAYS) if week_bits >> ((n + 1) % 7) & 1
+            ),
+            "action": SCHEDULE_ACTION_NAMES.get(action, action),
+        }
+        if general is not None:
+            entry["suction"] = FAN_SUCTION_NAMES.get(general.fan.suction)
+            entry["mop_level"] = MOP_WATER_LEVEL_NAMES.get(general.mop_mode.level)
+            entry["clean_type"] = CLEANING_MODE_NAMES.get(general.clean_type.value)
+            if action == "sche_rooms_clean":
+                entry["rooms"] = [
+                    room_names.get(room.id) or f"Room {room.id}" for room in general.rooms
+                ]
+        out.append(entry)
+    return out
 
 
 def _parse_robot_telemetry(value: str) -> dict[str, Any] | None:
@@ -733,6 +772,15 @@ def _process_other_dps(
                     changes["robot_position_x"] = raw_x
                     changes["robot_position_y"] = raw_y
                     track_received_field(state, changes, "robot_position")
+
+            elif key == DPS_MAP["TIMER"] and is_s1_pro(state.device_model):
+                timers = decode(TimerResponse, value)
+                # Other replies on this DPS (map edit acks) carry no result message.
+                if timers.HasField("result"):
+                    changes["schedules"] = _parse_timer_schedules(
+                        timers, changes.get("rooms", state.rooms)
+                    )
+                    track_received_field(state, changes, "schedules")
 
             elif key in KNOWN_UNPROCESSED_DPS:
                 _LOGGER.debug(

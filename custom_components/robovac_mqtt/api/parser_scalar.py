@@ -20,6 +20,7 @@ from ..const import (
     SCALAR_CLEAN_PATTERN_NAMES,
     SCALAR_DPS,
     SCALAR_STATE_NAMES,
+    SCHEDULE_DAYS,
 )
 from ..models import VacuumState, track_received_field
 
@@ -33,15 +34,7 @@ _SCALAR_ACCESSORY_FIELDS = {
     "sensors": "sensor_usage",
 }
 
-_SCALAR_SCHEDULE_DAYS = {
-    "1": "Mon",
-    "2": "Tue",
-    "3": "Wed",
-    "4": "Thu",
-    "5": "Fri",
-    "6": "Sat",
-    "7": "Sun",
-}
+_SCALAR_SCHEDULE_DAYS = {str(n): day for n, day in enumerate(SCHEDULE_DAYS, 1)}
 
 
 def _g_int(value: Any) -> int | None:

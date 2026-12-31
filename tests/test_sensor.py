@@ -242,6 +242,8 @@ async def test_novel_coordinator_creates_all_sensors():
     assert len(set(entity_ids)) == len(added_entities), "duplicate sensor unique_ids"
     assert len(added_entities) == 29
     assert "novel_dev_current_room" in entity_ids
+    # Only the S1 Pro reports schedules over the protobuf protocol
+    assert "novel_dev_schedules" not in entity_ids
 
     # Universal sensors
     for suffix in ["battery", "error_message", "task_status", "work_mode"]:
@@ -272,7 +274,7 @@ async def test_novel_coordinator_creates_all_sensors():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("receives_map", "expected"), [(False, 26), (True, 28)])
+@pytest.mark.parametrize(("receives_map", "expected"), [(False, 27), (True, 29)])
 async def test_map_channel_sensors_follow_receives_map(receives_map, expected):
     """active_map and current_room come with the map, so they only exist where
     one can arrive (coordinator.receives_map); elsewhere nothing would ever
@@ -301,6 +303,7 @@ async def test_map_channel_sensors_follow_receives_map(receives_map, expected):
         assert (f"novel_dev_{suffix}" in entity_ids) == receives_map
     # Other novel sensors are there either way
     for suffix in [
+        "schedules",
         "cleaning_time",
         "cleaning_area",
         "water_level",
