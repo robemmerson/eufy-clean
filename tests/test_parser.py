@@ -21,7 +21,13 @@ from custom_components.robovac_mqtt.proto.cloud.common_pb2 import Numerical
 from custom_components.robovac_mqtt.proto.cloud.consumable_pb2 import ConsumableResponse
 from custom_components.robovac_mqtt.proto.cloud.error_code_pb2 import ErrorCode
 from custom_components.robovac_mqtt.proto.cloud.language_pb2 import LanguageResponse
-from custom_components.robovac_mqtt.proto.cloud.station_pb2 import StationResponse
+from custom_components.robovac_mqtt.proto.cloud.station_pb2 import (
+    AutoActionCfg,
+    CollectDustCfg,
+    CollectDustCfgV2,
+    DryCfg,
+    StationResponse,
+)
 from custom_components.robovac_mqtt.proto.cloud.work_status_pb2 import WorkStatus
 from custom_components.robovac_mqtt.utils import encode_message
 
@@ -764,6 +770,28 @@ def test_station_status_dirty_water_level_absent_after_seen():
     new_state, _ = update_state(state, {DPS_MAP["STATION_STATUS"]: emptied})
     assert new_state.station_dirty_water == "Empty"
     assert "station_dirty_water" in new_state.received_fields
+
+
+def test_station_status_auto_cfg_keeps_the_reported_message():
+    """#208: S1 Pro auto config decodes to dock_auto_cfg, and the message is kept
+    as sent, with the DryCfg field 23 the proto does not define."""
+    unknown = bytes([0xBA, 0x01, 0x03, 0x10, 0xCB, 0x7E])  # DryCfg field 23 {2: 16203}
+    auto_cfg = AutoActionCfg(
+        dry=DryCfg.FromString(DryCfg(cfg=DryCfg.POWERFUL).SerializeToString() + unknown),
+        collectdust=CollectDustCfg(
+            cfg=CollectDustCfg.ONCE, mode=CollectDustCfgV2.Mode.BY_AREA, area=35
+        ),
+    )
+    encoded = encode_message(StationResponse(auto_cfg_status=auto_cfg))
+
+    new_state, _ = update_state(VacuumState(), {DPS_MAP["STATION_STATUS"]: encoded})
+
+    assert new_state.dock_auto_cfg == {
+        "dry": {"cfg": "POWERFUL"},
+        "collectdust": {"cfg": "ONCE", "mode": "BY_AREA", "area": 35},
+    }
+    assert new_state.dock_auto_cfg_raw == auto_cfg.SerializeToString()
+    assert unknown in new_state.dock_auto_cfg_raw
 
 
 def test_cleaning_stats_user_total():

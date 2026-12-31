@@ -338,6 +338,7 @@ def _process_station_status(
             changes["dock_auto_cfg"] = MessageToDict(
                 station.auto_cfg_status, preserving_proto_field_name=True
             )
+            changes["dock_auto_cfg_raw"] = station.auto_cfg_status.SerializeToString()
     except Exception as e:
         _LOGGER.warning("Error parsing Station Status: %s", e, exc_info=True)
 

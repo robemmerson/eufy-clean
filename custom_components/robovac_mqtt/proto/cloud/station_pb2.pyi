@@ -32,15 +32,19 @@ class AutoActionCfg(_message.Message):
     def __init__(self, wash: _Optional[_Union[WashCfg, _Mapping]] = ..., dry: _Optional[_Union[DryCfg, _Mapping]] = ..., collectdust: _Optional[_Union[CollectDustCfg, _Mapping]] = ..., detergent: bool = ..., make_disinfectant: bool = ..., collectdust_v2: _Optional[_Union[CollectDustCfgV2, _Mapping]] = ..., cut_hair: _Optional[_Union[CutHairCfg, _Mapping]] = ..., self_purifying: _Optional[_Union[SelfPurifyingCfg, _Mapping]] = ...) -> None: ...
 
 class CollectDustCfg(_message.Message):
-    __slots__ = ["cfg"]
+    __slots__ = ["area", "cfg", "mode"]
     class Cfg(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = []
+    AREA_FIELD_NUMBER: _ClassVar[int]
     CFG_FIELD_NUMBER: _ClassVar[int]
     CLOSE: CollectDustCfg.Cfg
+    MODE_FIELD_NUMBER: _ClassVar[int]
     ONCE: CollectDustCfg.Cfg
     TWICE: CollectDustCfg.Cfg
+    area: int
     cfg: CollectDustCfg.Cfg
-    def __init__(self, cfg: _Optional[_Union[CollectDustCfg.Cfg, str]] = ...) -> None: ...
+    mode: CollectDustCfgV2.Mode.Value
+    def __init__(self, cfg: _Optional[_Union[CollectDustCfg.Cfg, str]] = ..., mode: _Optional[_Union[CollectDustCfgV2.Mode.Value, str]] = ..., area: _Optional[int] = ...) -> None: ...
 
 class CollectDustCfgV2(_message.Message):
     __slots__ = ["mode", "sw"]
@@ -48,8 +52,10 @@ class CollectDustCfgV2(_message.Message):
         __slots__ = ["task", "time", "value"]
         class Value(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
             __slots__ = []
+        BY_AREA: CollectDustCfgV2.Mode.Value
         BY_TASK: CollectDustCfgV2.Mode.Value
         BY_TIME: CollectDustCfgV2.Mode.Value
+        SMART: CollectDustCfgV2.Mode.Value
         TASK_FIELD_NUMBER: _ClassVar[int]
         TIME_FIELD_NUMBER: _ClassVar[int]
         VALUE_FIELD_NUMBER: _ClassVar[int]
@@ -76,6 +82,7 @@ class DryCfg(_message.Message):
     CFG_FIELD_NUMBER: _ClassVar[int]
     CLOSE: DryCfg.Cfg
     DURATION_FIELD_NUMBER: _ClassVar[int]
+    POWERFUL: DryCfg.Cfg
     QUICK: DryCfg.Cfg
     STANDARD: DryCfg.Cfg
     cfg: DryCfg.Cfg

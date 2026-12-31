@@ -4,6 +4,7 @@ import copy
 import logging
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 from homeassistant.components.select import SelectEntity
@@ -16,6 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._orphan_cleanup import prune_orphan_entities
 from .const import (
+    AUTO_EMPTY_AREA_MODES,
     DOMAIN,
     DRY_DURATION_MAP,
     EUFY_CLEAN_CLEANING_INTENSITIES,
@@ -24,12 +26,19 @@ from .const import (
     EUFY_CLEAN_WATER_LEVELS,
     HEIGHT_DETECTION_MODES,
     LEGACY_CLEAN_SPEEDS,
+    MODEL_DRY_MODES,
+    MODEL_WASH_FREQ_MODES,
     SCALAR_CLEAN_PATTERN_NAMES,
     SCALAR_SUCTION_LEVELS,
     VOICE_CATALOG,
 )
 from .coordinator import EufyCleanCoordinator
-from .entity import API_TYPE_NOVEL, API_TYPE_SCALAR, filter_supported_entities
+from .entity import (
+    API_TYPE_NOVEL,
+    API_TYPE_SCALAR,
+    filter_supported_entities,
+    reports_auto_empty_area,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,36 +114,9 @@ async def async_setup_entry(
                 MopIntensitySelectEntity(coordinator),
                 CleaningIntensitySelectEntity(coordinator),
                 HeightDetectionSelectEntity(coordinator),
-                DockSelectEntity(
-                    coordinator,
-                    "wash_frequency_mode",
-                    "Wash Frequency Mode",
-                    list(_WASH_FREQ_MODES),
-                    lambda cfg: _WASH_FREQ_MODES_BY_PROTO.get(
-                        cfg.get("wash", {}).get("wash_freq", {}).get("mode", "ByPartition"),
-                        "ByRoom",
-                    ),
-                    _set_wash_freq_mode,
-                    icon="mdi:calendar-sync",
-                ),
-                DockSelectEntity(
-                    coordinator,
-                    "dry_duration",
-                    "Dry Duration",
-                    list(DRY_DURATION_MAP.values()),
-                    _get_dry_duration,
-                    _set_dry_duration,
-                    icon="mdi:timer-sand",
-                ),
-                DockSelectEntity(
-                    coordinator,
-                    "auto_empty_mode",
-                    "Auto Empty Mode",
-                    ["Smart", "15 min", "30 min", "45 min", "60 min"],
-                    _get_collect_dust_mode,
-                    _set_collect_dust_mode,
-                    icon="mdi:delete-restore",
-                ),
+                *_wash_freq_selects(coordinator),
+                _dry_select(coordinator),
+                AutoEmptyModeSelectEntity(coordinator),
                 VoiceSelectEntity(coordinator),
             ]
 
@@ -170,6 +152,28 @@ _WASH_FREQ_MODES = {"ByRoom": "ByPartition", "ByTime": "ByTime", "ByArea": "ByAr
 _WASH_FREQ_MODES_BY_PROTO = {proto: option for option, proto in _WASH_FREQ_MODES.items()}
 
 
+def _wash_freq_selects(coordinator: EufyCleanCoordinator) -> list[DockSelectEntity]:
+    """Wash frequency mode, unless the dock's app offers a single mode."""
+    modes = MODEL_WASH_FREQ_MODES.get(coordinator.device_model, _WASH_FREQ_MODES.values())
+    options = [option for option, mode in _WASH_FREQ_MODES.items() if mode in modes]
+    if len(options) < 2:
+        return []
+    return [
+        DockSelectEntity(
+            coordinator,
+            "wash_frequency_mode",
+            "Wash Frequency Mode",
+            options,
+            lambda cfg: _WASH_FREQ_MODES_BY_PROTO.get(
+                cfg.get("wash", {}).get("wash_freq", {}).get("mode", "ByPartition"),
+                "ByRoom",
+            ),
+            _set_wash_freq_mode,
+            icon="mdi:calendar-sync",
+        )
+    ]
+
+
 def _set_wash_freq_mode(cfg: dict[str, Any], val: str) -> None:
     """Helper to set wash freq mode."""
     if "wash" not in cfg:
@@ -199,12 +203,56 @@ def _set_dry_duration(cfg: dict[str, Any], val: str) -> None:
             return
 
 
-def _get_collect_dust_mode(cfg: dict[str, Any]) -> str:
+def _dry_select(coordinator: EufyCleanCoordinator) -> DockSelectEntity:
+    """Drying mode on docks whose app sets drying by mode, else Dry Duration."""
+    if modes := MODEL_DRY_MODES.get(coordinator.device_model):
+        return DockSelectEntity(
+            coordinator,
+            "dry_mode",
+            "Dry Mode",
+            list(modes),
+            partial(_get_dry_mode, modes),
+            partial(_set_dry_mode, modes),
+            icon="mdi:tumble-dryer",
+        )
+    return DockSelectEntity(
+        coordinator,
+        "dry_duration",
+        "Dry Duration",
+        list(DRY_DURATION_MAP.values()),
+        _get_dry_duration,
+        _set_dry_duration,
+        icon="mdi:timer-sand",
+    )
+
+
+def _get_dry_mode(modes: dict[str, tuple[str, str]], cfg: dict[str, Any]) -> str | None:
+    """Helper to get the drying mode; None for one the table does not list."""
+    dry_cfg = cfg.get("dry", {}).get("cfg", "CLOSE")
+    return next((option for option, (mode, _) in modes.items() if mode == dry_cfg), None)
+
+
+def _set_dry_mode(
+    modes: dict[str, tuple[str, str]], cfg: dict[str, Any], val: str
+) -> None:
+    """Helper to set the drying mode with the duration the app sends with it."""
+    mode, level = modes[val]
+    cfg["dry"] = {**cfg.get("dry", {}), "cfg": mode, "duration": {"level": level}}
+
+
+def _get_collect_dust_mode(cfg: dict[str, Any]) -> str | None:
     """Helper to get collect dust mode."""
+    if reports_auto_empty_area(cfg):
+        mode = cfg["collectdust"].get("mode", "BY_TASK")
+        return next(
+            (option for option, value in AUTO_EMPTY_AREA_MODES.items() if value == mode),
+            None,
+        )
+
     mode = cfg.get("collectdust_v2", {}).get("mode", {})
     val = mode.get("value", "BY_TASK")
 
-    if val in (2, "2", "BY_TASK"):
+    if val in ("SMART", "BY_TASK"):
         return "Smart"
 
     if val == "BY_TIME":
@@ -216,6 +264,10 @@ def _get_collect_dust_mode(cfg: dict[str, Any]) -> str:
 
 def _set_collect_dust_mode(cfg: dict[str, Any], val: str) -> None:
     """Helper to set collect dust mode."""
+    if reports_auto_empty_area(cfg):
+        cfg["collectdust"]["mode"] = AUTO_EMPTY_AREA_MODES[val]
+        return
+
     if "collectdust_v2" not in cfg:
         cfg["collectdust_v2"] = {}
     if "mode" not in cfg["collectdust_v2"]:
@@ -247,7 +299,7 @@ class DockSelectEntity(CoordinatorEntity[EufyCleanCoordinator], SelectEntity):
         id_suffix: str,
         name_suffix: str,
         options: list[str],
-        getter: Callable[[dict[str, Any]], str],
+        getter: Callable[[dict[str, Any]], str | None],
         setter: Callable[[dict[str, Any], str], None],
         icon: str | None = None,
     ) -> None:
@@ -292,6 +344,29 @@ class DockSelectEntity(CoordinatorEntity[EufyCleanCoordinator], SelectEntity):
 
         command = self.coordinator.build_device_command("set_auto_cfg", cfg=cfg)
         await self.coordinator.async_send_command(command)
+
+
+class AutoEmptyModeSelectEntity(DockSelectEntity):
+    """Auto-empty frequency; its choices follow the dock's auto-empty block."""
+
+    def __init__(self, coordinator: EufyCleanCoordinator) -> None:
+        """Initialize the auto-empty mode select."""
+        super().__init__(
+            coordinator,
+            "auto_empty_mode",
+            "Auto Empty Mode",
+            ["Smart", "15 min", "30 min", "45 min", "60 min"],
+            _get_collect_dust_mode,
+            _set_collect_dust_mode,
+            icon="mdi:delete-restore",
+        )
+
+    @property
+    def options(self) -> list[str]:
+        """By task or by area on docks that report an area, else timed."""
+        if reports_auto_empty_area(self.coordinator.data.dock_auto_cfg):
+            return list(AUTO_EMPTY_AREA_MODES)
+        return self._attr_options
 
 
 class SceneSelectEntity(CoordinatorEntity[EufyCleanCoordinator], SelectEntity):

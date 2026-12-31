@@ -15,6 +15,7 @@ from custom_components.robovac_mqtt.switch import (
     DockSwitchEntity,
     DoNotDisturbSwitchEntity,
     FindRobotSwitchEntity,
+    get_collect_dust,
     set_collect_dust,
     set_wash_cfg,
 )
@@ -161,7 +162,7 @@ async def test_dock_switches(hass: HomeAssistant, mock_coordinator):
         mock_coordinator,
         "auto_empty",
         "Auto Empty",
-        lambda cfg: cfg.get("collectdust_v2", {}).get("sw", {}).get("value", False),
+        get_collect_dust,
         set_collect_dust,
         icon="mdi:delete-restore",
     )
@@ -221,6 +222,33 @@ def test_set_wash_cfg_writes_string_values():
     assert cfg["wash"]["cfg"] == "CLOSE"
 
 
+@pytest.mark.parametrize(
+    ("cfg", "expected"),
+    [
+        ({"collectdust_v2": {"sw": {"value": True}}}, True),
+        ({"collectdust_v2": {}}, False),
+        # S1 Pro docks send only CollectDustCfg (#208); proto3 omits cfg CLOSE.
+        ({"collectdust": {"cfg": "ONCE", "mode": "BY_AREA", "area": 35}}, True),
+        ({"collectdust": {"mode": "BY_AREA", "area": 35}}, False),
+    ],
+)
+def test_get_collect_dust_reads_the_block_the_dock_reports(cfg, expected):
+    """Auto Empty reads whichever auto-empty block the dock reports."""
+    assert get_collect_dust(cfg) is expected
+
+
+def test_set_collect_dust_writes_the_older_block_on_docks_without_v2():
+    """#208: a dock that reports only CollectDustCfg is switched there, and its
+    frequency is kept."""
+    cfg = {"collectdust": {"mode": "BY_AREA", "area": 35}}
+
+    set_collect_dust(cfg, True)
+    assert cfg == {"collectdust": {"cfg": "ONCE", "mode": "BY_AREA", "area": 35}}
+
+    set_collect_dust(cfg, False)
+    assert cfg == {"collectdust": {"cfg": "CLOSE", "mode": "BY_AREA", "area": 35}}
+
+
 async def test_dock_switch_deepcopy_no_mutation(hass: HomeAssistant, mock_coordinator):
     """Test that _set_state does not mutate coordinator.data.dock_auto_cfg."""
     entry = MockConfigEntry(domain=DOMAIN, data={})
@@ -236,7 +264,7 @@ async def test_dock_switch_deepcopy_no_mutation(hass: HomeAssistant, mock_coordi
         mock_coordinator,
         "auto_empty",
         "Auto Empty",
-        lambda cfg: cfg.get("collectdust_v2", {}).get("sw", {}).get("value", False),
+        get_collect_dust,
         set_collect_dust,
         icon="mdi:delete-restore",
     )
@@ -261,7 +289,7 @@ def test_dock_switch_unavailable_no_cfg(mock_coordinator):
         mock_coordinator,
         "auto_empty",
         "Auto Empty",
-        lambda cfg: cfg.get("collectdust_v2", {}).get("sw", {}).get("value", False),
+        get_collect_dust,
         set_collect_dust,
         icon="mdi:delete-restore",
     )

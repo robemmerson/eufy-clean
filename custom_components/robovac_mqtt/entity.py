@@ -14,7 +14,7 @@ to the registry (e.g. no scalar-only switches on X-series devices).
 
 from __future__ import annotations
 
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from homeassistant.helpers.entity import Entity
 
@@ -33,6 +33,15 @@ def effective_api_type(api_type: str) -> str:
     commanded as novel, mirroring api/parser.update_state dispatch.
     """
     return API_TYPE_SCALAR if api_type == API_TYPE_SCALAR else API_TYPE_NOVEL
+
+
+def reports_auto_empty_area(cfg: dict[str, Any]) -> bool:
+    """Does the dock's auto config set the auto-empty frequency by area?
+
+    S1 Pro docks keep the auto-empty mode and area in CollectDustCfg and report
+    the area whatever the mode (#208); docks with CollectDustCfgV2 do not.
+    """
+    return "area" in cfg.get("collectdust", {})
 
 
 def filter_supported_entities(

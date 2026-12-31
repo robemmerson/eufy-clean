@@ -5,6 +5,8 @@ import json
 import logging
 from typing import Any, cast
 
+from google.protobuf.json_format import ParseDict
+
 from ..const import (
     AUTO_CLEAN_TIMES_MAX,
     AUTO_CLEAN_TIMES_MIN,
@@ -39,7 +41,7 @@ from ..proto.cloud.control_pb2 import (
 )
 from ..proto.cloud.map_edit_pb2 import MapEditRequest
 from ..proto.cloud.multi_maps_pb2 import MultiMapsManageRequest
-from ..proto.cloud.station_pb2 import StationRequest
+from ..proto.cloud.station_pb2 import AutoActionCfg, StationRequest
 from ..proto.cloud.undisturbed_pb2 import UndisturbedRequest
 from ..proto.cloud.unisetting_pb2 import UnisettingRequest
 from ..utils import encode, encode_message, encode_varint
@@ -445,10 +447,18 @@ def build_reset_accessory_command(reset_type: int) -> dict[str, str]:
     return {DPS_MAP["ACCESSORIES_STATUS"]: value}
 
 
-def build_set_auto_action_cfg_command(cfg_dict: dict[str, Any]) -> dict[str, str]:
-    """Build command to set dock auto-action config."""
-    value = encode(StationRequest, {"auto_cfg": cfg_dict})
-    return {DPS_MAP["GO_HOME"]: value}
+def build_set_auto_action_cfg_command(
+    cfg_dict: dict[str, Any], reported: bytes = b""
+) -> dict[str, str]:
+    """Build command to set dock auto-action config.
+
+    *cfg_dict* is merged into *reported*, the dock's last auto config as sent,
+    so fields the dict cannot hold (ones this proto does not define, e.g. the
+    S1 Pro's DryCfg field 23) go back unchanged instead of being cleared.
+    """
+    auto_cfg = AutoActionCfg.FromString(reported)
+    ParseDict(cfg_dict, auto_cfg)
+    return {DPS_MAP["GO_HOME"]: encode_message(StationRequest(auto_cfg=auto_cfg))}
 
 
 def build_find_robot_command(active: bool) -> dict[str, Any]:
@@ -780,7 +790,9 @@ def build_command(
             kwargs.get("edge_mopping"),
         )
     if cmd == "set_auto_cfg":
-        return build_set_auto_action_cfg_command(kwargs.get("cfg", {}))
+        return build_set_auto_action_cfg_command(
+            kwargs.get("cfg", {}), kwargs.get("reported", b"")
+        )
     if cmd == "reset_accessory":
         return build_reset_accessory_command(int(kwargs.get("reset_type", 0)))
     if cmd == "set_child_lock":

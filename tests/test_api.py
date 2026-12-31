@@ -20,11 +20,17 @@ from custom_components.robovac_mqtt.api.tuya_cloud import TuyaCloudClient
 from custom_components.robovac_mqtt.const import DPS_MAP, EUFY_CLEAN_CONTROL
 from custom_components.robovac_mqtt.models import VacuumState
 from custom_components.robovac_mqtt.proto.cloud.error_code_pb2 import ErrorCode
+from custom_components.robovac_mqtt.proto.cloud.station_pb2 import (
+    AutoActionCfg,
+    DryCfg,
+    StationRequest,
+    WashCfg,
+)
 from custom_components.robovac_mqtt.proto.cloud.unisetting_pb2 import (
     UnisettingResponse,
 )
 from custom_components.robovac_mqtt.proto.cloud.work_status_pb2 import WorkStatus
-from custom_components.robovac_mqtt.utils import encode
+from custom_components.robovac_mqtt.utils import decode, encode
 
 
 def test_update_state_battery():
@@ -205,17 +211,32 @@ def test_build_scene_clean_command(mock_encode):
     assert args[1]["scene_clean"]["scene_id"] == 1
 
 
-@patch("custom_components.robovac_mqtt.api.commands.encode")
-def test_build_set_auto_cfg(mock_encode):
+def test_build_set_auto_cfg():
     """Test building auto config command."""
-    mock_encode.return_value = "encoded_auto_cfg"
+    cmd = build_set_auto_action_cfg_command({"wash": {"cfg": "STANDARD"}})
 
-    cfg = {"some": "config"}
-    cmd = build_set_auto_action_cfg_command(cfg)
-    assert cmd == {DPS_MAP["GO_HOME"]: "encoded_auto_cfg"}
+    request = decode(StationRequest, cmd[DPS_MAP["GO_HOME"]])
+    assert request.auto_cfg == AutoActionCfg(wash=WashCfg(cfg=WashCfg.STANDARD))
 
-    args, _ = mock_encode.call_args
-    assert args[1]["auto_cfg"] == cfg
+
+def test_build_set_auto_cfg_keeps_what_the_dict_cannot_hold():
+    """#208: the change is merged into the dock's reported config, so a field the
+    proto does not define (S1 Pro DryCfg field 23) is sent back unchanged."""
+    unknown = bytes([0xBA, 0x01, 0x03, 0x10, 0xCB, 0x7E])  # DryCfg field 23 {2: 16203}
+    reported = AutoActionCfg(
+        wash=WashCfg(cfg=WashCfg.STANDARD),
+        dry=DryCfg.FromString(DryCfg(cfg=DryCfg.STANDARD).SerializeToString() + unknown),
+    )
+
+    cmd = build_set_auto_action_cfg_command(
+        {"wash": {"cfg": "CLOSE"}, "dry": {"cfg": "STANDARD"}},
+        reported.SerializeToString(),
+    )
+
+    auto_cfg = decode(StationRequest, cmd[DPS_MAP["GO_HOME"]]).auto_cfg
+    assert auto_cfg.wash.cfg == WashCfg.CLOSE
+    assert auto_cfg.dry.cfg == DryCfg.STANDARD
+    assert unknown in auto_cfg.dry.SerializeToString()
 
 
 def test_build_find_robot_command():
