@@ -40,6 +40,7 @@ from custom_components.robovac_mqtt.proto.cloud.map_edit_pb2 import MapEditReque
 from custom_components.robovac_mqtt.proto.cloud.multi_maps_pb2 import (
     MultiMapsManageRequest,
 )
+from custom_components.robovac_mqtt.proto.cloud.timing_pb2 import TimerRequest
 from custom_components.robovac_mqtt.proto.cloud.unisetting_pb2 import UnisettingRequest
 from custom_components.robovac_mqtt.utils import (
     decode,
@@ -479,3 +480,13 @@ def test_s1_pro_remote_direction_uses_the_v2_normal_envelope(direction, value):
     assert set(request) == {2}  # normal remains present even with default value 0
     assert _decode_raw_varints(request[2]).get(1, 0) == value
     assert build_command("remote_move", model="T2351", direction=direction) == build_command("remote_move", direction=direction)
+
+
+@pytest.mark.parametrize(("active", "method"), [(True, TimerRequest.OPEN), (False, TimerRequest.CLOSE)])
+def test_set_schedule_enabled_command(active, method):
+    """Opening or closing a schedule names only its id, as TimerRequest asks."""
+    command = build_command("set_schedule_enabled", schedule_id=3, active=active)
+    request = decode(TimerRequest, command[DPS_MAP["TIMER"]])
+    assert request.method == method
+    assert request.timer.id.value == 3
+    assert not request.timer.HasField("desc")

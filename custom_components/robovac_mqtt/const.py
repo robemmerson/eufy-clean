@@ -620,6 +620,7 @@ DPS_MAP = {
     "SCENE_INFO": "180",
     "MAP_DATA": "165",
     "MAP_EDIT": "164",
+    "TIMER": "164",  # S1 Pro: schedules (TimerResponse); same DPS as MAP_EDIT
     "MULTI_MAP_SW": "156",
     "MAP_STREAM": "166",
     "UNSETTING": "176",
@@ -738,6 +739,17 @@ SCALAR_SUCTION_LEVELS = [s.value for s in EUFY_CLEAN_NOVEL_CLEAN_SPEED[:4]]
 
 # DPS 154 (scalar clean path pattern)
 SCALAR_CLEAN_PATTERN_NAMES = {1: "Arranged", 2: "Random"}
+
+# Schedule day names, Monday first (scalar DPS 151 digits 1-7, novel week bits).
+SCHEDULE_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+# What a novel schedule runs (TimerInfo.Action Param oneof), as the app names it.
+SCHEDULE_ACTION_NAMES = {
+    "sche_auto_clean": "Home",
+    "sche_rooms_clean": "Rooms",
+    "sche_cruise": "Cruise",
+    "sche_scene_clean": "Scene",
+}
 
 # Scalar movement command values (DPS 5 work-mode), captured from the app /req.
 SCALAR_WORK_MODE_START = 1  # {"5": 1} -> start auto clean

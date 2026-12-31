@@ -16,6 +16,8 @@ from custom_components.robovac_mqtt.switch import (
     DockSwitchEntity,
     DoNotDisturbSwitchEntity,
     FindRobotSwitchEntity,
+    ScheduleSwitchEntity,
+    async_setup_entry,
     get_collect_dust,
     set_collect_dust,
     set_wash_cfg,
@@ -336,3 +338,67 @@ async def test_feature_switch_stays_available_after_a_restart_with_the_feature_o
     with unittest.mock.patch.object(DockSwitchEntity, "async_get_last_state", AsyncMock(return_value=state)):
         await entity.async_added_to_hass()
     assert entity.available is available
+
+
+def _schedule(schedule_id: int, enabled: bool = True) -> dict:
+    return {"id": schedule_id, "enabled": enabled, "time": "09:05", "days": "Sat"}
+
+
+@pytest.mark.parametrize(("model", "gets_switches"), [("T2080A", True), ("T2118", False)])
+async def test_schedule_switches_added_as_schedules_arrive(
+    hass: HomeAssistant, mock_coordinator, model, gets_switches
+):
+    """S1 Pro schedules come after setup and as they are added in the app, so a
+    switch appears for each new one; other models get none."""
+    mock_coordinator.device_model = model
+    listeners: list = []
+
+    def add_listener(cb):
+        listeners.append(cb)
+        return MagicMock()
+
+    mock_coordinator.async_add_listener = MagicMock(side_effect=add_listener)
+    hass.data[DOMAIN] = {"entry": {"coordinators": [mock_coordinator]}}
+    config_entry = MagicMock(entry_id="entry")
+    added: list = []
+    await async_setup_entry(hass, config_entry, added.extend)
+
+    def schedule_ids():
+        return [e.unique_id for e in added if isinstance(e, ScheduleSwitchEntity)]
+
+    def update(schedules):
+        mock_coordinator.data.schedules = schedules
+        for cb in listeners:
+            cb()
+
+    assert schedule_ids() == []
+    update([_schedule(1)])
+    update([_schedule(1)])  # a repeat update does not add it twice
+    update([_schedule(1), _schedule(3)])
+    expected = ["test_device_schedule_1", "test_device_schedule_3"]
+    assert schedule_ids() == (expected if gets_switches else [])
+
+
+async def test_schedule_switch_state_and_toggle(hass: HomeAssistant, mock_coordinator):
+    """The switch reflects its schedule, sends OPEN/CLOSE by id and shows the
+    change at once; it goes unavailable once the schedule is deleted."""
+    mock_coordinator.data.schedules = [_schedule(1), _schedule(3, enabled=False)]
+    entity = ScheduleSwitchEntity(mock_coordinator, 3)
+    entity.hass = hass
+
+    assert entity.available
+    assert entity.is_on is False
+    assert entity.extra_state_attributes == {"time": "09:05", "days": "Sat"}
+
+    await entity.async_turn_on()
+    mock_coordinator.build_device_command.assert_called_with(
+        "set_schedule_enabled", schedule_id=3, active=True
+    )
+    mock_coordinator.async_send_command.assert_awaited_once()
+    shown = mock_coordinator.async_set_updated_data.call_args[0][0]
+    assert shown.schedules == [_schedule(1), _schedule(3, enabled=True)]
+
+    mock_coordinator.data.schedules = [_schedule(1)]
+    deleted = ScheduleSwitchEntity(mock_coordinator, 3)
+    assert not deleted.available
+    assert deleted.is_on is None

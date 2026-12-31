@@ -21,6 +21,7 @@ from custom_components.robovac_mqtt.proto.cloud.common_pb2 import Numerical
 from custom_components.robovac_mqtt.proto.cloud.consumable_pb2 import ConsumableResponse
 from custom_components.robovac_mqtt.proto.cloud.error_code_pb2 import ErrorCode
 from custom_components.robovac_mqtt.proto.cloud.language_pb2 import LanguageResponse
+from custom_components.robovac_mqtt.proto.cloud.map_edit_pb2 import MapEditResponse
 from custom_components.robovac_mqtt.proto.cloud.station_pb2 import (
     AutoActionCfg,
     CollectDustCfg,
@@ -899,3 +900,54 @@ def _error_payload(**fields) -> str:
 def test_a_newly_raised_fault_is_reported():
     _, changes = update_state(VacuumState(), {DPS_MAP["ERROR_CODE"]: _error_payload(new_error=[75])})
     assert changes["error_code"] == 75
+
+
+# S1 Pro schedule list (DPS 164 TimerResponse), as the robot sent it after a
+# schedule was edited in the app: Fri 01:00 home, Sun/Tue/Thu 01:00 home, and
+# Sat 09:05 rooms (room 4, Max, Low, vacuum and mop).
+_S1_TIMERS_B64 = (
+    "rAEIAxCdARoAIjMKAggBEgQIARABGgwIARIEEAEYARoCCCAiAggBKhUaExIRCgIIARICCAIaAggC"
+    "IgCIAQIiMQoCCAISBAgBEAEaDAgBEgQQARgBGgIIFSICCAEqExoREg8KAggBEgIIARoAIgCIAQIi"
+    "OwoCCAMSBAgBEAEaDggBEgYQARgJIAUaAghAIgIIASobCAEiFxIVCAISAggDGgAiAggCKgAyAggE"
+    "iAEB"
+)
+
+
+def test_s1_pro_schedule_decode():
+    state = VacuumState(device_model="T2080A", rooms=[{"id": 4, "name": "Kitchen"}])
+    s, _ = update_state(state, {DPS_MAP["TIMER"]: _S1_TIMERS_B64})
+    assert "schedules" in s.received_fields
+    assert s.schedules == [
+        {
+            "id": 1, "enabled": True, "time": "01:00", "days": "Fri",
+            "action": "Home", "suction": "Standard", "mop_level": "High",
+            "clean_type": "Vacuum and mop",
+        },
+        {
+            "id": 2, "enabled": True, "time": "01:00", "days": "Tue, Thu, Sun",
+            "action": "Home", "suction": "Standard", "mop_level": "Medium",
+            "clean_type": "Vacuum",
+        },
+        {
+            "id": 3, "enabled": True, "time": "09:05", "days": "Sat",
+            "action": "Rooms", "suction": "Max", "mop_level": "Low",
+            "clean_type": "Vacuum and mop", "rooms": ["Kitchen"],
+        },
+    ]
+
+
+def test_dps_164_ignored_for_other_models_and_map_edit_acks():
+    """DPS 164 is a map edit ack elsewhere; only the S1 Pro sends schedules there,
+    and an S1 Pro map edit ack (no result message) must not clear them."""
+    other, _ = update_state(
+        VacuumState(device_model="T2351"), {DPS_MAP["TIMER"]: _S1_TIMERS_B64}
+    )
+    assert other.schedules == []
+    assert "schedules" not in other.received_fields
+
+    s1, _ = update_state(
+        VacuumState(device_model="T2080A"), {DPS_MAP["TIMER"]: _S1_TIMERS_B64}
+    )
+    ack = encode_message(MapEditResponse(seq=3, result=MapEditResponse.FAILED))
+    after, _ = update_state(s1, {DPS_MAP["MAP_EDIT"]: ack})
+    assert after.schedules == s1.schedules

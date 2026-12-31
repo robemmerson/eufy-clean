@@ -27,6 +27,7 @@ from .const import (
     DOMAIN,
     MODEL_ACCESSORY_MAX_LIFE,
     SCALAR_ACCESSORY_MAX_LIFE,
+    is_s1_pro,
 )
 from .coordinator import EufyCleanCoordinator, VacuumState
 from .entity import (
@@ -350,7 +351,7 @@ async def async_setup_entry(
                 enabled_default=False,
                 supported_api_types=(API_TYPE_NOVEL,),
             ),
-            # Schedules (read-only; scalar/Tuya devices, DPS 151). State =
+            # Schedules (read-only; scalar DPS 151, S1 Pro DPS 164). State =
             # entry count; the decoded entries are exposed as attributes.
             RoboVacSensor(
                 coordinator,
@@ -364,7 +365,11 @@ async def async_setup_entry(
                 category=EntityCategory.DIAGNOSTIC,
                 availability_fn=lambda s: "schedules" in s.received_fields,
                 extra_state_attributes_fn=lambda s: {"entries": s.schedules},
-                supported_api_types=(API_TYPE_SCALAR,),
+                supported_api_types=(
+                    (API_TYPE_SCALAR, API_TYPE_NOVEL)
+                    if is_s1_pro(coordinator.device_model)
+                    else (API_TYPE_SCALAR,)
+                ),
             ),
         ]
 
