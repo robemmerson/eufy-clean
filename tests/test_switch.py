@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.robovac_mqtt.const import DOMAIN, DPS_MAP
@@ -211,6 +212,23 @@ async def test_dock_switches(hass: HomeAssistant, mock_coordinator):
     # Test Turn Off
     await auto_wash.async_turn_off()
     mock_coordinator.async_send_command.assert_called()
+
+
+async def test_dock_switch_change_shows_once_sent(mock_coordinator):
+    """A dock switch change shows as soon as it is sent; a failed send keeps
+    what the dock reported."""
+    mock_coordinator.data.dock_auto_cfg = {"wash": {"cfg": "STANDARD"}}
+    auto_wash = DockSwitchEntity(
+        mock_coordinator, "auto_wash", "Auto Wash", lambda cfg: True, set_wash_cfg
+    )
+
+    await auto_wash.async_turn_off()
+    mock_coordinator.set_dock_auto_cfg.assert_called_once_with({"wash": {"cfg": "CLOSE"}})
+
+    mock_coordinator.async_send_command.side_effect = HomeAssistantError("offline")
+    with pytest.raises(HomeAssistantError):
+        await auto_wash.async_turn_on()
+    mock_coordinator.set_dock_auto_cfg.assert_called_once()
 
 
 def test_set_wash_cfg_writes_string_values():

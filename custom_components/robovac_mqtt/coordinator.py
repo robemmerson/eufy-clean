@@ -31,7 +31,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api.client import EufyCleanClient
 from .api.cloud import EufyLogin
-from .api.commands import build_command
+from .api.commands import build_command, merge_auto_cfg
 from .api.legacy_commands import build_legacy_command
 from .api.legacy_parser import update_state_legacy
 from .api.local_tuya import LocalTuyaClient, LocalTuyaError
@@ -45,7 +45,7 @@ from .api.map_stream import (
 )
 from .api.p2p.mapdata import CHANGED_MAP, CHANGED_POSE, CHANGED_ROOMS, CHANGED_ZONES
 from .api.p2p.mapimage import build_map_data, build_overlay, world_to_grid
-from .api.parser import update_state
+from .api.parser import dock_auto_cfg_fields, update_state
 from .const import (
     CONF_MAP_MAX_PX,
     CONF_NOTIFY_DESKTOP,
@@ -1063,6 +1063,18 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
             active_zone_count=0,
         )
         self.async_set_updated_data(new_state)
+
+    @callback
+    def set_dock_auto_cfg(self, cfg: dict[str, Any]) -> None:
+        """Show a dock auto config that was just sent, merged as it was sent.
+
+        The dock only re-reports its auto config now and then, so without this
+        the change took a minute or more to show, and a second change made
+        meanwhile was merged into the stale report and undid the first. The
+        dock's next report still replaces it.
+        """
+        sent = merge_auto_cfg(cfg, self.data.dock_auto_cfg_raw)
+        self.async_set_updated_data(replace(self.data, **dock_auto_cfg_fields(sent)))
 
     async def async_send_command(
         self, command_dict: dict[str, Any], *, wait: bool = True

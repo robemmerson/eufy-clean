@@ -487,6 +487,22 @@ async def test_other_docks_keep_dry_duration_and_timed_auto_empty():
 # ---------------------------------------------------------------------------
 
 
+async def test_dock_select_change_shows_once_sent():
+    """A dock select change shows as soon as it is sent; a failed send keeps
+    what the dock reported."""
+    selects = await _dock_selects("T2080A", {"dry": {"cfg": "STANDARD"}})
+    dry_mode = selects["dry_mode"]
+    coordinator = dry_mode.coordinator
+
+    await dry_mode.async_select_option("Quick")
+    coordinator.set_dock_auto_cfg.assert_called_once_with(_sent_cfg(dry_mode))
+
+    coordinator.async_send_command.side_effect = HomeAssistantError("offline")
+    with pytest.raises(HomeAssistantError):
+        await dry_mode.async_select_option("Powerful")
+    coordinator.set_dock_auto_cfg.assert_called_once()
+
+
 def _active_map_entity(mock_coordinator, maps, active_id):
     """Build a MapSelectEntity with discovered maps + an active map id."""
     mock_coordinator.last_seen_maps = maps

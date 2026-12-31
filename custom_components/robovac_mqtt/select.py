@@ -344,6 +344,7 @@ class DockSelectEntity(CoordinatorEntity[EufyCleanCoordinator], SelectEntity):
 
         command = self.coordinator.build_device_command("set_auto_cfg", cfg=cfg)
         await self.coordinator.async_send_command(command)
+        self.coordinator.set_dock_auto_cfg(cfg)
 
 
 class AutoEmptyModeSelectEntity(DockSelectEntity):
