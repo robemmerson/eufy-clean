@@ -26,6 +26,7 @@ from .const import (
     CONF_MAP_ID,
     CONF_MAP_IDS,
     CONF_MAP_MAX_PX,
+    CONF_MAP_ROTATION,
     CONF_NOTIFY_DESKTOP,
     CONF_NOTIFY_MOBILE_SERVICE,
     CONF_ROBOT_STYLE,
@@ -35,6 +36,7 @@ from .const import (
     DEFAULT_NOTIFY_MOBILE_SERVICE,
     DEFAULT_ROBOT_STYLE,
     DOMAIN,
+    MAP_ROTATIONS,
     VACS,
 )
 
@@ -345,9 +347,9 @@ class OptionsFlowHandler(config_entries.OptionsFlowWithReload):
     async def async_step_device(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Configure one device's local-Tuya host / protocol / room overrides.
+        """Configure one device's local-Tuya host / protocol / room / map overrides.
 
-        Uses static field keys (host/version/rooms) so they get proper
+        Uses static field keys (host/version/rooms/map_id/map_rotation) so they get proper
         translated labels, with the device name shown in the step description.
         """
         dev_id = self._selected_device
@@ -373,6 +375,7 @@ class OptionsFlowHandler(config_entries.OptionsFlowWithReload):
                 user_input.get(CONF_ROOM_NAMES, "") or ""
             )
             map_ids_text = user_input.get(CONF_MAP_ID, "") or ""
+            rotation = int(user_input.get(CONF_MAP_ROTATION) or 0)
             if host and not _is_valid_host(host):
                 errors[CONF_LOCAL_HOST] = "invalid_host"
             try:
@@ -391,6 +394,8 @@ class OptionsFlowHandler(config_entries.OptionsFlowWithReload):
                     entry[CONF_MAP_ID] = map_id_all
                 if map_ids:
                     entry[CONF_MAP_IDS] = map_ids
+                if rotation:
+                    entry[CONF_MAP_ROTATION] = rotation
                 if entry:
                     existing_all[dev_id] = entry
                 else:
@@ -409,6 +414,7 @@ class OptionsFlowHandler(config_entries.OptionsFlowWithReload):
                 CONF_LOCAL_HOST: host,
                 CONF_LOCAL_VERSION: version,
                 CONF_ROOM_NAMES: rooms_parsed,
+                CONF_MAP_ROTATION: rotation,
             }
 
         # Pre-fill with suggested_value, not default=: the frontend omits an
@@ -443,6 +449,21 @@ class OptionsFlowHandler(config_entries.OptionsFlowWithReload):
             VOptional(CONF_MAP_ID, description={"suggested_value": map_ids_text})
         ] = selector.TextSelector(
             selector.TextSelectorConfig(multiline=True)
+        )
+        schema_dict[
+            VOptional(
+                CONF_MAP_ROTATION, default=str(current.get(CONF_MAP_ROTATION, 0))
+            )
+        ] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    selector.SelectOptionDict(
+                        value=str(deg), label=f"{deg}°" + ("" if deg else " (default)")
+                    )
+                    for deg in MAP_ROTATIONS
+                ],
+                mode=selector.SelectSelectorMode.LIST,
+            )
         )
         return self.async_show_form(
             step_id="device",

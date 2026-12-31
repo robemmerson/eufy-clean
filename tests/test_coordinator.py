@@ -9,7 +9,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from PIL import Image
 
-from custom_components.robovac_mqtt.api.map_render import render_map
+from custom_components.robovac_mqtt.api.map_render import (
+    MapOverlay,
+    render_map,
+    rotate_point,
+)
 from custom_components.robovac_mqtt.api.map_stream import MapData
 from custom_components.robovac_mqtt.const import DPS_MAP, WORK_STATE_REMOTE_CTRL
 from custom_components.robovac_mqtt.coordinator import EufyCleanCoordinator
@@ -112,6 +116,21 @@ def test_normalized_rects_to_quads_cm_orientation(mock_hass, mock_login):
     # Exact spot-check of the unambiguous top-left corner
     # (nx=0 -> origin_x; ny=0 -> origin_y + (height-1)*res).
     assert tl == (-1500, -1000 + (300 - 1) * 5)
+
+
+@pytest.mark.parametrize("rotation", [90, 180, 270])
+def test_normalized_rects_to_quads_cm_follow_the_rotation(mock_hass, mock_login, rotation):
+    """A zone drawn on the turned image covers the same world area as the same
+    zone drawn on the unturned image (image -> world -> image round trip)."""
+    md = MapData(raw_pixels=b"", width=400, height=300, origin_x=-1500, origin_y=-1000, resolution=5)
+    coordinator = _coordinator_with_map(mock_hass, mock_login, md)
+    rect = (0.1, 0.2, 0.4, 0.9)
+    expected = coordinator.normalized_rects_to_quads_cm([rect])
+
+    coordinator.map_rotation = rotation
+    x0, y0 = rotate_point(rect[0], rect[1], 1, 1, rotation)
+    x1, y1 = rotate_point(rect[2], rect[3], 1, 1, rotation)
+    assert coordinator.normalized_rects_to_quads_cm([(x0, y0, x1, y1)]) == expected
 
 
 def test_normalized_rects_to_quads_cm_skips_malformed(mock_hass, mock_login):
@@ -810,6 +829,16 @@ def test_map_id_override_from_device_info(mock_hass, mock_login):
         coordinator = EufyCleanCoordinator(mock_hass, mock_login, device_info)
     assert coordinator.map_id_override == 1
     assert coordinator.map_id_overrides == {2154: 2}
+    assert coordinator.map_rotation == 0  # not configured: unturned
+
+
+def test_map_rotation_from_device_info(mock_hass, mock_login):
+    coordinator = EufyCleanCoordinator(
+        mock_hass,
+        mock_login,
+        {"deviceId": "d", "deviceModel": "T2080A", "deviceName": "S1", "map_rotation": 270},
+    )
+    assert coordinator.map_rotation == 270
 
 
 @pytest.fixture
@@ -840,6 +869,14 @@ def test_physical_room(current_room_coordinator, pixel, expected):
     coordinator.data.robot_position_y = 2410
     coordinator.data.active_room_ids = [8]
     assert coordinator.current_room() == expected
+
+
+def test_physical_room_ignores_the_map_rotation(current_room_coordinator):
+    """The robot's room comes from the unturned grid, whatever the image rotation."""
+    coordinator = current_room_coordinator
+    coordinator.map_rotation = 90
+    coordinator._robot_pixel = (3, 0)
+    assert coordinator.current_room() == (8, "Hallway")
 
 
 def test_missing_map_or_mask(current_room_coordinator):
@@ -907,6 +944,53 @@ def test_calibration_points_match_the_renderer(mock_hass, mock_login):
     # +500 cm in x = +100 grid cells; +500 cm in y moves up the image.
     assert points[1]["map"] == {"x": 1005.0, "y": 95.0}
     assert points[2]["map"] == {"x": 5.0, "y": -905.0}
+
+
+@pytest.mark.parametrize("stored,redrawn", [(None, True), (0, True), (90, False)])
+@pytest.mark.asyncio
+async def test_cached_map_is_redrawn_after_a_rotation_change(mock_hass, mock_login, stored, redrawn):
+    """A cached image drawn at another rotation is redrawn on load, so it matches
+    the calibration points and zone conversion straight away."""
+    coordinator = _coordinator_with_map(mock_hass, mock_login, None)
+    coordinator.map_rotation = 90
+    data = {
+        "map_image_png": "",
+        "map_data": {"raw_pixels": "", "width": 2, "height": 2, "origin_x": 0, "origin_y": 0, "resolution": 5},
+    }
+    if stored is not None:
+        data["map_rotation"] = stored
+    coordinator._store = MagicMock(async_load=AsyncMock(return_value=data))
+    with patch.object(coordinator, "_rerender_map") as rerender:
+        await coordinator.async_load_storage()
+    assert rerender.called is redrawn
+
+
+@pytest.mark.parametrize("rotation,size,expected", [
+    (90, (100, 200), [(5.0, 5.0), (5.0, 1005.0), (1005.0, 5.0)]),
+    (180, (200, 100), [(195.0, 5.0), (-805.0, 5.0), (195.0, 1005.0)]),
+    (270, (100, 200), [(95.0, 195.0), (95.0, -805.0), (-905.0, 195.0)]),
+])
+def test_calibration_points_follow_the_rotation(mock_hass, mock_login, rotation, size, expected):
+    """Calibration matches the turned image: a robot drawn at a world point lands
+    on the pixel the calibration points map that world point to."""
+    coordinator = EufyCleanCoordinator(
+        mock_hass, mock_login, {"deviceId": "d", "deviceModel": "T2080A", "deviceName": "S1"}
+    )
+    coordinator.map_rotation = rotation
+    md = MapData(raw_pixels=b"\x00" * 50, width=20, height=10, origin_x=-100, origin_y=-50, resolution=5)
+    coordinator._map_data = md
+    robot = (15, 3)  # grid cells; world = origin + cells * resolution
+    coordinator.map_image = render_map(md, MapOverlay(robot=robot), max_px=200, rotation=rotation)
+    image = Image.open(io.BytesIO(coordinator.map_image)).convert("RGBA")
+    assert image.size == size
+    points = coordinator.calibration_points()
+    assert [(p["map"]["x"], p["map"]["y"]) for p in points] == expected
+
+    # Affine world -> image from the three points (+500 cm along x, then y).
+    (ox, oy), (ax, ay), (bx, by) = expected
+    fx, fy = robot[0] * 5 / 500, robot[1] * 5 / 500
+    px, py = ox + fx * (ax - ox) + fy * (bx - ox), oy + fx * (ay - oy) + fy * (by - oy)
+    assert image.getpixel((round(px), round(py)))[3] == 255
 
 
 def test_remote_control_is_not_treated_as_the_robot_moving_for_p2p():

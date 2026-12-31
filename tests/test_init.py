@@ -16,6 +16,7 @@ from custom_components.robovac_mqtt.const import (
     CONF_LOCAL_DEVICES,
     CONF_MAP_ID,
     CONF_MAP_IDS,
+    CONF_MAP_ROTATION,
     DOMAIN,
 )
 
@@ -289,13 +290,18 @@ async def test_setup_network_failure_raises_config_entry_not_ready(hass: HomeAss
 
 async def test_setup_passes_map_id_overrides_to_coordinator(hass: HomeAssistant):
     """Stored map id overrides reach the coordinator's device_info, with the
-    per-map keys (stringified by JSON storage) back as ints."""
+    per-map keys (stringified by JSON storage) back as ints, and so does the
+    map rotation."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_USERNAME: "test_user", CONF_PASSWORD: "test_password"},
         options={
             CONF_LOCAL_DEVICES: {
-                "test_device_id": {CONF_MAP_ID: 1, CONF_MAP_IDS: {"2154": 2}}
+                "test_device_id": {
+                    CONF_MAP_ID: 1,
+                    CONF_MAP_IDS: {"2154": 2},
+                    CONF_MAP_ROTATION: 180,
+                }
             }
         },
         entry_id="test_map_id_entry",
@@ -333,6 +339,7 @@ async def test_setup_passes_map_id_overrides_to_coordinator(hass: HomeAssistant)
     device_info = mock_coord_cls.call_args.args[2]
     assert device_info["map_id_override"] == 1
     assert device_info["map_id_overrides"] == {2154: 2}
+    assert device_info["map_rotation"] == 180
 
 
 def test_int_keyed_restores_int_keys_and_drops_bad_entries(caplog):

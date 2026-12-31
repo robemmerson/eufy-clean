@@ -35,7 +35,7 @@ from .api.commands import build_command
 from .api.legacy_commands import build_legacy_command
 from .api.legacy_parser import update_state_legacy
 from .api.local_tuya import LocalTuyaClient, LocalTuyaError
-from .api.map_render import MapOverlay, render_map
+from .api.map_render import MapOverlay, render_map, rotate_point
 from .api.map_stream import (
     MapData,
     parse_biz_protocol41,
@@ -130,6 +130,8 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
         self.map_id_overrides: dict[int, int] = dict(
             device_info.get("map_id_overrides") or {}
         )
+        # Clockwise turn of the rendered map (see CONF_MAP_ROTATION in const.py).
+        self.map_rotation: int = device_info.get("map_rotation", 0)
 
         update_interval = _CLOUD_POLL_INTERVAL if self.connection_type == "cloud" else None
 
@@ -742,18 +744,25 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
 
         The format map cards read (``calibration_source: camera``) to convert
         between the PNG and the robot's coordinate frame. Mirrors the renderer:
-        the image spans the grid exactly, Y-flipped, sampled at cell centres.
+        the image spans the grid exactly, Y-flipped, sampled at cell centres, then
+        turned by ``map_rotation``.
         """
         md, png = self._map_data, self.map_image
         if md is None or not png or len(png) < 24 or png[12:16] != b"IHDR":
             return None
-        out_w = int.from_bytes(png[16:20], "big")
+        rotation = self.map_rotation
+        # The unturned image width is the PNG's height after a quarter turn.
+        out_w = int.from_bytes(png[20:24] if rotation in (90, 270) else png[16:20], "big")
         scale = out_w / md.width
         res = md.resolution or 5
 
         def to_image(wx: float, wy: float) -> dict[str, float]:
             gx, gy = (wx - md.origin_x) / res, (wy - md.origin_y) / res
-            return {"x": round((gx + 0.5) * scale, 2), "y": round((md.height - 0.5 - gy) * scale, 2)}
+            x, y = rotate_point(
+                (gx + 0.5) * scale, (md.height - 0.5 - gy) * scale,
+                md.width * scale, md.height * scale, rotation,
+            )
+            return {"x": round(x, 2), "y": round(y, 2)}
 
         span = 100 * res
         points = ((md.origin_x, md.origin_y), (md.origin_x + span, md.origin_y), (md.origin_x, md.origin_y + span))
@@ -783,8 +792,8 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
 
         This is the exact inverse of ``render_map``'s forward transform.  The
         render scale cancels out — normalized coords are already relative to the
-        scaled output, so only the grid dimensions, resolution and the baked-in
-        Y-flip remain::
+        scaled output, so once the corners are turned back by ``map_rotation``
+        only the grid dimensions, resolution and the baked-in Y-flip remain::
 
             wx = origin_x + nx * width  * res
             wy = origin_y + (height - 1 - ny * height) * res
@@ -809,6 +818,7 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
             except (TypeError, ValueError):
                 _LOGGER.warning("Ignoring malformed zone rect: %s", rect)
                 continue
+            (x0, y0), (x1, y1) = self._unrotate(x0, y0), self._unrotate(x1, y1)
             lo_x, hi_x = sorted((x0, x1))
             lo_y, hi_y = sorted((y0, y1))
             quads.append(
@@ -831,10 +841,14 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
         md = self._map_data
         if md is None:
             return None, None
-        rid = md.room_id_at_normalized(nx, ny)
+        rid = md.room_id_at_normalized(*self._unrotate(nx, ny))
         if rid is None:
             return None, None
         return rid, md.room_names.get(rid)
+
+    def _unrotate(self, nx: float, ny: float) -> tuple[float, float]:
+        """Turn a normalized point on the rendered image back to the unturned map."""
+        return rotate_point(nx, ny, 1, 1, -self.map_rotation % 360)
 
     def current_room(self) -> tuple[int | None, str | None]:
         """Resolve the physical room from the live map pose, not DPS coordinates."""
@@ -849,9 +863,11 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
         px, py = pixel
         if not (0 <= px < md.width and 0 <= py < md.height):
             return None, None
+        # Unturned normalized coordinates, so look up the map directly.
         nx = px / md.width
         ny = (md.height - 1 - py) / md.height
-        room_id, room_name = self.room_id_at_normalized(nx, ny)
+        room_id = md.room_id_at_normalized(nx, ny)
+        room_name = md.room_names.get(room_id) if room_id is not None else None
         if room_id is not None and not room_name:
             room_name = next(
                 (room.get("name") for room in self.data.rooms if room.get("id") == room_id),
@@ -907,6 +923,7 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
         max_px = int(opts.get(CONF_MAP_MAX_PX, DEFAULT_MAP_MAX_PX))
         robot_style = opts.get(CONF_ROBOT_STYLE, DEFAULT_ROBOT_STYLE)
         map_data = self._map_data
+        rotation = self.map_rotation
         robot_status = self._get_robot_status()
         at_dock = self.data.activity == "docked" or bool(self.data.charging)
 
@@ -939,7 +956,7 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
             )
 
         def _render() -> bytes:
-            return render_map(map_data, overlay, max_px=max_px)
+            return render_map(map_data, overlay, max_px=max_px, rotation=rotation)
 
         try:
             png = await self.hass.async_add_executor_job(_render)
@@ -1206,6 +1223,10 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
                     _LOGGER.debug("Loaded map data from storage for %s", self.device_name)
                 except Exception as exc:
                     _LOGGER.warning("Failed to restore map data for %s: %s", self.device_name, exc)
+            if data.get("map_rotation", 0) != self.map_rotation:
+                # The cached image was drawn at another rotation: redraw it so the
+                # image matches the calibration and zone conversion.
+                self._rerender_map()
 
     async def _async_save_map_image(self) -> None:
         """Persist the current map image, trail, and raw map data to storage (debounced)."""
@@ -1217,6 +1238,7 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
         self._last_map_save = now
         data = await self._store.async_load() or {}
         data["map_image_png"] = base64.b64encode(self.map_image).decode()
+        data["map_rotation"] = self.map_rotation
         data["robot_trail"] = list(self._robot_trail)
         if self._dock_pixel is not None:
             data["dock_pixel"] = list(self._dock_pixel)

@@ -26,8 +26,10 @@ from .const import (
     CONF_LOCAL_VERSION,
     CONF_MAP_ID,
     CONF_MAP_IDS,
+    CONF_MAP_ROTATION,
     CONF_ROOM_NAMES,
     DOMAIN,
+    MAP_ROTATIONS,
 )
 from .coordinator import EufyCleanCoordinator
 
@@ -219,6 +221,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         "Device %s using %d per-map map id override(s)",
                         device_id, len(per_map),
                     )
+            rotation = override.get(CONF_MAP_ROTATION, 0)
+            if rotation and rotation in MAP_ROTATIONS:
+                extras["map_rotation"] = rotation
             if extras:
                 device_info = {**device_info, **extras}
 

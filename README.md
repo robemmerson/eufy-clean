@@ -43,6 +43,8 @@ A live floor plan camera entity (`camera.<device>_map`) streams the robot's map 
 
 Map size (256/512/1024/2048 px) and robot marker style configurable via integration options.
 
+To turn a map 90°, 180° or 270° clockwise, set **Map rotation** under Configure → devices → choose the device. Room labels, the dock and the robot stay upright, and `zone_clean` rectangles, tap-a-room and the `calibration_points` attribute follow the turned image.
+
 ### Robot Camera (S1 Pro)
 `camera.<device>_camera` shows the robot's own camera (H.265, 800x600 at about 10 fps) as a snapshot and an MJPEG stream, over the same local P2P connection as the map. HA MJPEG is limited to about 5 fps. Requires the local Tuya transport and an `ffmpeg` on the Home Assistant host (the stock container has one).
 

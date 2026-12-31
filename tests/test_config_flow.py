@@ -22,6 +22,7 @@ from custom_components.robovac_mqtt.const import (
     CONF_MAP_ID,
     CONF_MAP_IDS,
     CONF_MAP_MAX_PX,
+    CONF_MAP_ROTATION,
     CONF_NOTIFY_MOBILE_SERVICE,
     CONF_ROOM_NAMES,
     DOMAIN,
@@ -442,6 +443,40 @@ async def test_options_device_map_id_override_saved(
     assert saved[CONF_MAP_IDS] == {2154: 1}
     # Room id 0 parses and persists too.
     assert saved[CONF_ROOM_NAMES] == {0: "Kitchen"}
+
+
+async def test_options_device_map_rotation_saved(
+    hass: HomeAssistant, mock_reload_fixture
+):
+    """The map rotation defaults to 0, is stored as an int alongside the other
+    per-device overrides, and the default 0 is not stored at all."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Test Vac",
+        data={CONF_USERNAME: "u@example.com", CONF_PASSWORD: "p", "vacs": {}},
+        options={},
+        unique_id="u@example.com",
+    )
+    entry.add_to_hass(hass)
+    _register_coordinators(hass, entry, [_fake_coordinator("loaded_dev")])
+
+    result = await _open_device_step(hass, entry, "loaded_dev")
+    field = next(k for k in result["data_schema"].schema if k == CONF_MAP_ROTATION)
+    assert field.default() == "0"
+
+    result2 = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_MAP_ROTATION: "90"}
+    )
+    assert result2["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    assert result2["data"][CONF_LOCAL_DEVICES]["loaded_dev"] == {CONF_MAP_ROTATION: 90}
+
+    result = await _open_device_step(hass, entry, "loaded_dev")
+    field = next(k for k in result["data_schema"].schema if k == CONF_MAP_ROTATION)
+    assert field.default() == "90"
+    result3 = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_MAP_ROTATION: "0"}
+    )
+    assert "loaded_dev" not in result3["data"][CONF_LOCAL_DEVICES]
 
 
 async def test_options_device_invalid_map_id_shows_error(hass: HomeAssistant):

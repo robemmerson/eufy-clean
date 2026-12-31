@@ -191,6 +191,17 @@ def test_coordinator_miss_returns_none(mock_hass, mock_login):
     assert coordinator.room_id_at_normalized(0.5, 0.5) == (None, None)
 
 
+@pytest.mark.parametrize("rotation,point", [(0, (0.1, 0.5)), (90, (0.5, 0.1)), (180, (0.9, 0.5)), (270, (0.5, 0.9))])
+def test_coordinator_follows_the_map_rotation(mock_hass, mock_login, rotation, point):
+    """Room 7 fills the left of the unturned map, so after a clockwise turn it is
+    at the top (90), the right (180) and the bottom (270) of the image."""
+    md = _map_with_mask(lambda px, py: 7 if px < 5 else 60, room_names={7: "Kitchen"})
+    coordinator = _coordinator_with_map(mock_hass, mock_login, md)
+    coordinator.map_rotation = rotation
+    assert coordinator.room_id_at_normalized(*point) == (7, "Kitchen")
+    assert coordinator.room_id_at_normalized(1 - point[0], 1 - point[1]) == (None, None)
+
+
 def test_coordinator_resolves_room_zero(mock_hass, mock_login):
     """Room 0 resolves like any other room."""
     md = _map_with_mask(lambda px, py: 0, room_names={0: "Kitchen"})

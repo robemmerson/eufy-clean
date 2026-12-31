@@ -9,6 +9,7 @@ from custom_components.robovac_mqtt.api.map_render import (
     MapOverlay,
     render_map,
     room_color,
+    rotate_point,
 )
 from custom_components.robovac_mqtt.api.map_stream import MapData
 
@@ -150,3 +151,43 @@ def test_a_point_outside_every_room_is_no_room_without_a_room_list():
     md = _outline_map(rid_at=lambda x, y: 1 if x < 10 else 0, room_names={})
     assert md.room_id_at_normalized(0.1, 0.5) == 1
     assert md.room_id_at_normalized(0.9, 0.5) is None
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_rotate_point_round_trips(rotation):
+    """Turning a point and turning it back (on the turned size) is lossless."""
+    w, h = 200, 100
+    turned_w, turned_h = (h, w) if rotation in (90, 270) else (w, h)
+    for x, y in [(0, 0), (200, 100), (12.5, 80), (150, 3)]:
+        tx, ty = rotate_point(x, y, w, h, rotation)
+        assert 0 <= tx <= turned_w and 0 <= ty <= turned_h
+        assert rotate_point(tx, ty, turned_w, turned_h, -rotation % 360) == (x, y)
+
+
+@pytest.mark.parametrize("rotation,size", [(0, (400, 200)), (90, (200, 400)), (180, (400, 200)), (270, (200, 400))])
+def test_quarter_turns_swap_width_and_height(rotation, size):
+    assert _png(render_map(_outline_map(20, 10), max_px=400, rotation=rotation)).size == size
+
+
+def test_zero_rotation_is_the_unrotated_render():
+    md = _outline_map(40, 30)
+    overlay = MapOverlay(robot=(10, 15), robot_heading=0.5, dock=(5, 5), path=[(2, 2, 2), (12, 2, 2)])
+    assert render_map(md, overlay, max_px=400, rotation=0) == render_map(md, overlay, max_px=400)
+
+
+@pytest.mark.parametrize("rotation", [90, 180, 270])
+def test_rotation_turns_the_rooms_and_the_markers(rotation):
+    """Room 0 fills the left half; the robot sits on the right (background) half.
+
+    Both land where turning the unrotated image clockwise would put them.
+    """
+    md = _outline_map(20, 10)
+    plain = _png(render_map(md, MapOverlay(show_labels=False), max_px=200))
+    turned = _png(render_map(md, MapOverlay(show_labels=False), max_px=200, rotation=rotation))
+    for x, y in [(50, 50), (150, 50)]:  # room 0, background
+        tx, ty = rotate_point(x, y, 200, 100, rotation)
+        assert turned.getpixel((int(tx), int(ty))) == plain.getpixel((x, y))
+
+    image = _png(render_map(md, MapOverlay(robot=(15, 5), show_labels=False), max_px=200, rotation=rotation))
+    tx, ty = rotate_point((15 + 0.5) * 10, (10 - 0.5 - 5) * 10, 200, 100, rotation)
+    assert image.getpixel((round(tx), round(ty)))[3] == 255
