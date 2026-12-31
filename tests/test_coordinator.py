@@ -1,6 +1,7 @@
 """Unit tests for the EufyCleanCoordinator."""
 
 import io
+import json
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,13 +19,22 @@ from custom_components.robovac_mqtt.api.map_stream import MapData
 from custom_components.robovac_mqtt.const import DPS_MAP, WORK_STATE_REMOTE_CTRL
 from custom_components.robovac_mqtt.coordinator import EufyCleanCoordinator
 from custom_components.robovac_mqtt.models import VacuumState
+from custom_components.robovac_mqtt.proto.cloud.common_pb2 import Switch
 from custom_components.robovac_mqtt.proto.cloud.control_pb2 import ModeCtrlRequest
 from custom_components.robovac_mqtt.proto.cloud.station_pb2 import (
     AutoActionCfg,
+    CollectDustCfgV2,
     StationRequest,
+    StationResponse,
     WashCfg,
 )
-from custom_components.robovac_mqtt.utils import decode
+from custom_components.robovac_mqtt.switch import (
+    DockSwitchEntity,
+    get_collect_dust,
+    set_collect_dust,
+    set_wash_cfg,
+)
+from custom_components.robovac_mqtt.utils import decode, encode_message
 
 # pylint: disable=redefined-outer-name
 
@@ -607,6 +617,119 @@ def test_build_device_command_merges_auto_cfg_into_the_reported_one(
     assert auto_cfg == AutoActionCfg(
         wash=WashCfg(cfg=WashCfg.STANDARD), detergent=True
     )
+
+
+def _dock_coordinator(mock_hass, mock_login, auto_cfg: AutoActionCfg):
+    """A coordinator whose dock last reported *auto_cfg*; updates are applied."""
+    device_info = {
+        "deviceId": "dev1",
+        "deviceModel": "T2080A",
+        "deviceName": "Vac",
+        "apiType": "novel",
+    }
+    coordinator = EufyCleanCoordinator(mock_hass, mock_login, device_info)
+    coordinator.data = VacuumState()
+    coordinator.async_set_updated_data = MagicMock(
+        side_effect=lambda state: setattr(coordinator, "data", state)
+    )
+    coordinator._handle_mqtt_message(
+        json.dumps(
+            {
+                "payload": {
+                    "data": {
+                        DPS_MAP["STATION_STATUS"]: encode_message(
+                            StationResponse(auto_cfg_status=auto_cfg)
+                        )
+                    }
+                }
+            }
+        ).encode()
+    )
+    return coordinator
+
+
+def test_set_dock_auto_cfg_shows_the_merged_config_straight_away(
+    mock_hass, mock_login
+):
+    """A sent dock auto config shows as the dock would report it, with the
+    fields the change did not touch, without waiting for the dock."""
+    coordinator = _dock_coordinator(
+        mock_hass, mock_login, AutoActionCfg(detergent=True)
+    )
+
+    coordinator.set_dock_auto_cfg({"wash": {"cfg": "STANDARD"}})
+
+    assert coordinator.data.dock_auto_cfg == {
+        "wash": {"cfg": "STANDARD"},
+        "detergent": True,
+    }
+    assert coordinator.data.dock_auto_cfg_raw == AutoActionCfg(
+        wash=WashCfg(cfg=WashCfg.STANDARD), detergent=True
+    ).SerializeToString()
+
+
+def test_dock_report_replaces_a_shown_auto_cfg(mock_hass, mock_login):
+    """If the dock reports something else after a change, its report wins."""
+    coordinator = _dock_coordinator(
+        mock_hass, mock_login, AutoActionCfg(wash=WashCfg(cfg=WashCfg.STANDARD))
+    )
+    coordinator.set_dock_auto_cfg({"wash": {"cfg": "CLOSE"}})
+
+    reported = AutoActionCfg(wash=WashCfg(cfg=WashCfg.STANDARD), detergent=True)
+    coordinator._handle_mqtt_message(
+        json.dumps(
+            {
+                "payload": {
+                    "data": {
+                        DPS_MAP["STATION_STATUS"]: encode_message(
+                            StationResponse(auto_cfg_status=reported)
+                        )
+                    }
+                }
+            }
+        ).encode()
+    )
+
+    assert coordinator.data.dock_auto_cfg == {
+        "wash": {"cfg": "STANDARD"},
+        "detergent": True,
+    }
+    assert coordinator.data.dock_auto_cfg_raw == reported.SerializeToString()
+
+
+@pytest.mark.asyncio
+async def test_two_quick_dock_changes_both_reach_the_dock(mock_hass, mock_login):
+    """Turning Auto Empty off then Auto Wash off before the dock re-reports must
+    not send Auto Empty back on: the second change builds on the first."""
+    coordinator = _dock_coordinator(
+        mock_hass,
+        mock_login,
+        AutoActionCfg(
+            wash=WashCfg(cfg=WashCfg.STANDARD),
+            collectdust_v2=CollectDustCfgV2(sw=Switch(value=True)),
+        ),
+    )
+    coordinator.async_send_command = AsyncMock()
+    auto_empty = DockSwitchEntity(
+        coordinator, "auto_empty", "Auto Empty", get_collect_dust, set_collect_dust
+    )
+    auto_wash = DockSwitchEntity(
+        coordinator,
+        "auto_wash",
+        "Auto Wash",
+        lambda cfg: cfg.get("wash", {}).get("cfg") == "STANDARD",
+        set_wash_cfg,
+    )
+
+    await auto_empty.async_turn_off()
+    await auto_wash.async_turn_off()
+
+    last = coordinator.async_send_command.call_args.args[0]
+    sent = decode(StationRequest, last[DPS_MAP["GO_HOME"]]).auto_cfg
+    assert not sent.collectdust_v2.sw.value
+    assert sent.wash.cfg == WashCfg.CLOSE
+    assert auto_empty.is_on is False
+    assert auto_wash.is_on is False
 
 
 @pytest.mark.asyncio

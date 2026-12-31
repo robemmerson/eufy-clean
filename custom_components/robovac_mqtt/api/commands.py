@@ -447,17 +447,22 @@ def build_reset_accessory_command(reset_type: int) -> dict[str, str]:
     return {DPS_MAP["ACCESSORIES_STATUS"]: value}
 
 
-def build_set_auto_action_cfg_command(
-    cfg_dict: dict[str, Any], reported: bytes = b""
-) -> dict[str, str]:
-    """Build command to set dock auto-action config.
+def merge_auto_cfg(cfg_dict: dict[str, Any], reported: bytes = b"") -> AutoActionCfg:
+    """Merge *cfg_dict* into *reported*, the dock's last auto config as sent.
 
-    *cfg_dict* is merged into *reported*, the dock's last auto config as sent,
-    so fields the dict cannot hold (ones this proto does not define, e.g. the
+    Fields the dict cannot hold (ones this proto does not define, e.g. the
     S1 Pro's DryCfg field 23) go back unchanged instead of being cleared.
     """
     auto_cfg = AutoActionCfg.FromString(reported)
     ParseDict(cfg_dict, auto_cfg)
+    return auto_cfg
+
+
+def build_set_auto_action_cfg_command(
+    cfg_dict: dict[str, Any], reported: bytes = b""
+) -> dict[str, str]:
+    """Build command to set dock auto-action config (see merge_auto_cfg)."""
+    auto_cfg = merge_auto_cfg(cfg_dict, reported)
     return {DPS_MAP["GO_HOME"]: encode_message(StationRequest(auto_cfg=auto_cfg))}
 
 

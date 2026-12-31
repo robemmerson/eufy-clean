@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.robovac_mqtt.const import DOMAIN, DPS_MAP
@@ -201,6 +202,22 @@ async def test_time_based_dock_numbers():
     assert numbers["wash_frequency_value"].native_value == 20
     assert not numbers["wash_frequency_area"].available
     assert not numbers["auto_empty_area"].available
+
+
+async def test_dock_number_change_shows_once_sent():
+    """A dock number change shows as soon as it is sent; a failed send keeps
+    what the dock reported."""
+    numbers = await _dock_numbers({"collectdust": {"cfg": "ONCE", "area": 35}})
+    auto_empty_area = numbers["auto_empty_area"]
+    coordinator = auto_empty_area.coordinator
+
+    await auto_empty_area.async_set_native_value(55)
+    coordinator.set_dock_auto_cfg.assert_called_once_with(_sent_cfg(auto_empty_area))
+
+    coordinator.async_send_command.side_effect = HomeAssistantError("offline")
+    with pytest.raises(HomeAssistantError):
+        await auto_empty_area.async_set_native_value(65)
+    coordinator.set_dock_auto_cfg.assert_called_once()
 
 
 @pytest.mark.asyncio

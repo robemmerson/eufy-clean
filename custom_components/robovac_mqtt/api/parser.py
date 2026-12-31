@@ -46,7 +46,7 @@ from ..proto.cloud.error_code_pb2 import ErrorCode
 from ..proto.cloud.language_pb2 import LanguageResponse
 from ..proto.cloud.multi_maps_pb2 import MultiMapsManageResponse
 from ..proto.cloud.scene_pb2 import SceneResponse
-from ..proto.cloud.station_pb2 import StationResponse
+from ..proto.cloud.station_pb2 import AutoActionCfg, StationResponse
 from ..proto.cloud.stream_pb2 import RoomParams
 from ..proto.cloud.undisturbed_pb2 import UndisturbedResponse
 from ..proto.cloud.unisetting_pb2 import UnisettingResponse
@@ -299,6 +299,14 @@ def update_state(
     return replace(state, **changes), changes
 
 
+def dock_auto_cfg_fields(auto_cfg: AutoActionCfg) -> dict[str, Any]:
+    """Return the VacuumState fields that hold a dock auto config."""
+    return {
+        "dock_auto_cfg": MessageToDict(auto_cfg, preserving_proto_field_name=True),
+        "dock_auto_cfg_raw": auto_cfg.SerializeToString(),
+    }
+
+
 def _process_station_status(
     state: VacuumState, dps: dict[str, Any], changes: dict[str, Any]
 ) -> None:
@@ -335,10 +343,7 @@ def _process_station_status(
 
         # Auto Empty Config
         if station.HasField("auto_cfg_status"):
-            changes["dock_auto_cfg"] = MessageToDict(
-                station.auto_cfg_status, preserving_proto_field_name=True
-            )
-            changes["dock_auto_cfg_raw"] = station.auto_cfg_status.SerializeToString()
+            changes.update(dock_auto_cfg_fields(station.auto_cfg_status))
     except Exception as e:
         _LOGGER.warning("Error parsing Station Status: %s", e, exc_info=True)
 
