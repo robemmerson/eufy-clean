@@ -81,12 +81,15 @@ Action buttons for: **Wash mop**, **Dry mop**, **Stop dry mop**, **Empty dust bi
 
 | Setting | Options |
 |---------|---------|
-| Wash Frequency Mode | ByRoom / ByTime |
-| Wash Frequency Value | 15–25 minutes |
+| Wash Frequency Mode | ByRoom / ByTime / ByArea (not on the S1 Pro, which washes by area only) |
+| Wash Frequency Value (Time) | 15–25 minutes |
+| Wash Frequency Value (Area) | 15–85 m², while the mode is ByArea |
 | Auto Mop Washing | On / Off |
 | Dry Duration | 2h / 3h / 4h |
+| Dry Mode | Powerful / Standard / Quick (S1 Pro, in place of Dry Duration) |
 | Auto Empty | On / Off |
-| Auto Empty Mode | Smart, 15 / 30 / 45 / 60 min |
+| Auto Empty Mode | Smart, 15 / 30 / 45 / 60 min; Every Task / By Area on docks that empty by area (S1 Pro) |
+| Auto Empty Area | 15–85 m², on docks that empty by area |
 | Off-Peak Charging | On / Off + start/end time |
 
 ### Error Notifications

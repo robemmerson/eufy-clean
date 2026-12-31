@@ -12,20 +12,12 @@ from custom_components.robovac_mqtt.coordinator import EufyCleanCoordinator
 from custom_components.robovac_mqtt.models import VacuumState
 from custom_components.robovac_mqtt.number import (
     DockNumberEntity,
+    _get_wash_freq_value,
     _set_wash_freq_value,
+    async_setup_entry,
 )
 
 # pylint: disable=redefined-outer-name
-
-
-# Getter/setter used by the wash frequency number entity
-def _wash_freq_getter(cfg):
-    return (
-        cfg.get("wash", {})
-        .get("wash_freq", {})
-        .get("time_or_area", {})
-        .get("value", 15)
-    )
 
 
 @pytest.fixture
@@ -52,7 +44,7 @@ def _make_entity(mock_coordinator) -> DockNumberEntity:
         15,
         25,
         1,
-        _wash_freq_getter,
+        _get_wash_freq_value,
         _set_wash_freq_value,
         icon="mdi:clock-time-four-outline",
     )
@@ -141,6 +133,74 @@ async def test_dock_number_set_value_deepcopy(hass: HomeAssistant, mock_coordina
         "time_or_area"
     ]["value"]
     assert original_value == 20
+
+
+async def _dock_numbers(dock_auto_cfg: dict) -> dict:
+    """Set up the number platform for one novel dock; numbers by id suffix."""
+    coordinator = MagicMock(spec=EufyCleanCoordinator)
+    coordinator.device_id = "dev"
+    coordinator.device_name = "Vac"
+    coordinator.api_type = "novel"
+    coordinator.data = VacuumState(dock_auto_cfg=dock_auto_cfg)
+    coordinator.build_device_command = MagicMock(return_value={"cmd": "val"})
+    coordinator.async_send_command = AsyncMock()
+    coordinator.device_info = {}
+    coordinator.last_update_success = True
+
+    hass = MagicMock()
+    config_entry = MagicMock()
+    config_entry.entry_id = "entry"
+    hass.data = {DOMAIN: {"entry": {"coordinators": [coordinator]}}}
+
+    added_entities: list = []
+    await async_setup_entry(hass, config_entry, added_entities.extend)
+    return {e.unique_id.removeprefix("dev_"): e for e in added_entities}
+
+
+def _sent_cfg(entity) -> dict:
+    """The auto config the entity's last change sent."""
+    return entity.coordinator.build_device_command.call_args.kwargs["cfg"]
+
+
+async def test_area_based_dock_numbers():
+    """#208: an S1 Pro dock washes and empties by area (m²), so the area numbers
+    are offered and the minutes number is not."""
+    numbers = await _dock_numbers(
+        {
+            "wash": {"wash_freq": {"mode": "ByArea", "time_or_area": {"value": 35}}},
+            "collectdust": {"cfg": "ONCE", "mode": "BY_AREA", "area": 35},
+        }
+    )
+    wash_area = numbers["wash_frequency_area"]
+    auto_empty_area = numbers["auto_empty_area"]
+    assert not numbers["wash_frequency_value"].available
+
+    for entity in (wash_area, auto_empty_area):
+        assert entity.available
+        assert entity.native_value == 35
+        assert (entity.native_min_value, entity.native_max_value) == (15, 85)
+        assert entity.native_step == 10
+        assert entity.native_unit_of_measurement == "m²"
+
+    await wash_area.async_set_native_value(45)
+    assert _sent_cfg(wash_area)["wash"]["wash_freq"]["time_or_area"] == {"value": 45}
+
+    await auto_empty_area.async_set_native_value(55)
+    assert _sent_cfg(auto_empty_area)["collectdust"]["area"] == 55
+
+
+async def test_time_based_dock_numbers():
+    """A dock that washes by time keeps only the minutes number."""
+    numbers = await _dock_numbers(
+        {
+            "wash": {"wash_freq": {"mode": "ByTime", "time_or_area": {"value": 20}}},
+            "collectdust_v2": {"sw": {"value": True}},
+        }
+    )
+    assert numbers["wash_frequency_value"].available
+    assert numbers["wash_frequency_value"].native_value == 20
+    assert not numbers["wash_frequency_area"].available
+    assert not numbers["auto_empty_area"].available
 
 
 @pytest.mark.asyncio

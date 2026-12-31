@@ -51,9 +51,7 @@ async def async_setup_entry(
                     coordinator,
                     "auto_empty",
                     "Auto Empty",
-                    lambda cfg: cfg.get("collectdust_v2", {})
-                    .get("sw", {})
-                    .get("value", False),
+                    get_collect_dust,
                     set_collect_dust,
                     icon="mdi:delete-restore",
                 ),
@@ -97,8 +95,23 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+def _uses_collect_dust_v1(cfg: dict[str, Any]) -> bool:
+    """Does the dock report only the older CollectDustCfg (S1 Pro, #208)?"""
+    return "collectdust" in cfg and "collectdust_v2" not in cfg
+
+
+def get_collect_dust(cfg: dict[str, Any]) -> bool:
+    """Auto-empty state, from whichever auto-empty block the dock reports."""
+    if _uses_collect_dust_v1(cfg):
+        return cfg["collectdust"].get("cfg", "CLOSE") != "CLOSE"
+    return cfg.get("collectdust_v2", {}).get("sw", {}).get("value", False)
+
+
 def set_collect_dust(cfg: dict[str, Any], val: bool) -> None:
     """Helper to set collect dust state in config dict."""
+    if _uses_collect_dust_v1(cfg):
+        cfg["collectdust"]["cfg"] = "ONCE" if val else "CLOSE"
+        return
     if "collectdust_v2" not in cfg:
         cfg["collectdust_v2"] = {"sw": {"value": val}}
     else:

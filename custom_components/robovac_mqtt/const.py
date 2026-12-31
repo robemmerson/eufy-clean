@@ -835,6 +835,38 @@ EUFY_CLEAN_APP_TRIGGER_MODES = {
 
 DRY_DURATION_MAP = {"SHORT": "2h", "MEDIUM": "3h", "LONG": "4h"}
 
+# Drying modes of docks whose app sets drying by mode, not by duration: option
+# -> (DryCfg.Cfg, Duration.Level), the level being the one the app sends with
+# that mode. Docks not listed keep the Dry Duration select.
+MODEL_DRY_MODES: Final = {
+    # S1 Pro (#208), in the app's order: Powerful and Standard dry for 4.5 h,
+    # Quick for 3 h.
+    **{
+        model: {
+            "Powerful": ("POWERFUL", "LONG"),
+            "Standard": ("STANDARD", "LONG"),
+            "Quick": ("QUICK", "MEDIUM"),
+        }
+        for model in S1_PRO_MODELS
+    },
+}
+
+# Wash frequency modes (WashCfg.BackwashFreq.Mode) of docks whose app offers
+# only some of them; docks not listed get all three. A dock with a single mode
+# gets no Wash Frequency Mode select: its value number sets the frequency.
+MODEL_WASH_FREQ_MODES: Final = {
+    # S1 Pro (#208): by area only.
+    **{model: ("ByArea",) for model in S1_PRO_MODELS},
+}
+
+# Auto-empty frequency of docks that report it by area (the S1 Pro's
+# CollectDustCfg, #208): option -> CollectDustCfgV2.Mode.Value.
+AUTO_EMPTY_AREA_MODES: Final = {"Every Task": "BY_TASK", "By Area": "BY_AREA"}
+
+# Area of the area-based dock frequencies (auto-empty, mop washing) in m²: min,
+# max, step. The S1 Pro app's sliders run from 161 to 914 ft² in 8 steps (#208).
+DOCK_AREA_RANGE_M2: Final = (15, 85, 10)
+
 # ---------------------------------------------------------------------------
 # Legacy (Tuya Cloud) device support
 # ---------------------------------------------------------------------------

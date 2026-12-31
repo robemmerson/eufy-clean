@@ -244,11 +244,14 @@ class EufyCleanCoordinator(DataUpdateCoordinator[VacuumState]):
         Legacy devices use the plain-value builder; novel and scalar devices
         share build_command, which branches internally on api_type and is passed
         the device model (unless the caller passes one) for per-model encodings
-        such as the room order.
+        such as the room order. A dock auto config change is merged into the
+        dock's last reported one.
         """
         if self.api_type == "legacy":
             return build_legacy_command(command, **kwargs)
         kwargs.setdefault("model", self.device_model)
+        if command == "set_auto_cfg":
+            kwargs.setdefault("reported", self.data.dock_auto_cfg_raw)
         return build_command(
             command, api_type=self.api_type, tuya_transport=self.tuya_transport, **kwargs
         )

@@ -15,6 +15,11 @@ from custom_components.robovac_mqtt.const import DPS_MAP, WORK_STATE_REMOTE_CTRL
 from custom_components.robovac_mqtt.coordinator import EufyCleanCoordinator
 from custom_components.robovac_mqtt.models import VacuumState
 from custom_components.robovac_mqtt.proto.cloud.control_pb2 import ModeCtrlRequest
+from custom_components.robovac_mqtt.proto.cloud.station_pb2 import (
+    AutoActionCfg,
+    StationRequest,
+    WashCfg,
+)
 from custom_components.robovac_mqtt.utils import decode
 
 # pylint: disable=redefined-outer-name
@@ -557,6 +562,32 @@ def test_build_device_command_caller_model_wins(mock_hass, mock_login):
     )
     rooms = decode(ModeCtrlRequest, cmd[DPS_MAP["PLAY_PAUSE"]]).select_rooms_clean.rooms
     assert [(room.id, room.order) for room in rooms] == [(6, 1), (2, 2)]
+
+
+def test_build_device_command_merges_auto_cfg_into_the_reported_one(
+    mock_hass, mock_login
+):
+    """set_auto_cfg is sent over the dock's last reported auto config, so the
+    fields the change does not touch are sent back as reported (#208)."""
+    device_info = {
+        "deviceId": "dev1",
+        "deviceModel": "T2080A",
+        "deviceName": "Vac",
+        "apiType": "novel",
+    }
+    coordinator = EufyCleanCoordinator(mock_hass, mock_login, device_info)
+    coordinator.data = VacuumState(
+        dock_auto_cfg_raw=AutoActionCfg(detergent=True).SerializeToString()
+    )
+
+    cmd = coordinator.build_device_command(
+        "set_auto_cfg", cfg={"wash": {"cfg": "STANDARD"}}
+    )
+
+    auto_cfg = decode(StationRequest, cmd[DPS_MAP["GO_HOME"]]).auto_cfg
+    assert auto_cfg == AutoActionCfg(
+        wash=WashCfg(cfg=WashCfg.STANDARD), detergent=True
+    )
 
 
 @pytest.mark.asyncio

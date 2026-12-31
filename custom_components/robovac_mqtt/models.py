@@ -82,6 +82,9 @@ class VacuumState:
     station_clean_water_level: str = "Unknown"  # Station clean-water tank band (S1 Pro, WaterLevel name)
     station_waste_water: int = 0
     dock_auto_cfg: dict[str, Any] = field(default_factory=dict)
+    # The same config as sent (serialized AutoActionCfg); a write is merged into
+    # it, so fields dock_auto_cfg cannot hold go back unchanged.
+    dock_auto_cfg_raw: bytes = b""
     trigger_source: str = "unknown"
     work_mode: str = "unknown"
     current_scene_id: int = 0

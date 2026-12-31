@@ -23,6 +23,10 @@ message CollectDustCfg {    // 集尘配置
        TWICE = 2; // 清扫2次才集尘
     }
     Cfg cfg = 1;
+    // S1 Pro (T2080A) docks report the auto-empty frequency here and send no
+    // collectdust_v2 (#208).
+    CollectDustCfgV2.Mode.Value mode = 2;
+    uint32 area = 5;  // 集尘面积，单位平方米
 }
 
 message CollectDustCfgV2 {    // 集尘配置新版协议
@@ -33,6 +37,7 @@ message CollectDustCfgV2 {    // 集尘配置新版协议
             BY_TASK = 0;  // 按次数
             BY_TIME = 1;  // 按时间
             SMART = 2;    // 智能托管
+            BY_AREA = 3;  // 按面积 (S1 Pro, #208)
         }
         Value value = 1;
 
@@ -47,6 +52,7 @@ message DryCfg {    // 烘干配置
        CLOSE = 0;    // 关闭
        STANDARD = 1; // 标准
        QUICK = 2;    // 快速
+       POWERFUL = 3; // 强力 (S1 Pro "Powerful Drying", #208)
     }
     Cfg cfg = 1;
     Duration duration = 2;

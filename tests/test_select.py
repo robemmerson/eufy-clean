@@ -401,6 +401,87 @@ async def test_legacy_coordinator_excludes_novel_only_selects():
     assert "SuctionLevelSelectEntity" in classes
 
 
+async def _dock_selects(model: str, dock_auto_cfg: dict) -> dict:
+    """Set up the select platform for one novel dock; selects by id suffix."""
+    coordinator = MagicMock(spec=EufyCleanCoordinator)
+    coordinator.device_id = "dev"
+    coordinator.device_name = "Vac"
+    coordinator.device_model = model
+    coordinator.api_type = "novel"
+    coordinator.tuya_transport = False
+    coordinator.connection_type = "cloud"
+    coordinator.receives_map = False
+    coordinator.room_name_overrides = {}
+    coordinator.data = VacuumState(dock_auto_cfg=dock_auto_cfg)
+    coordinator.build_device_command = MagicMock(return_value={"cmd": "val"})
+    coordinator.async_send_command = AsyncMock()
+    coordinator.last_update_success = True
+
+    hass = MagicMock()
+    config_entry = MagicMock()
+    config_entry.entry_id = "entry"
+    hass.data = {"robovac_mqtt": {"entry": {"coordinators": [coordinator]}}}
+
+    added_entities: list = []
+    with patch("custom_components.robovac_mqtt.select.prune_orphan_entities"):
+        await async_setup_entry(hass, config_entry, added_entities.extend)
+    return {e.unique_id.removeprefix("dev_"): e for e in added_entities}
+
+
+def _sent_cfg(entity) -> dict:
+    """The auto config the entity's last change sent."""
+    return entity.coordinator.build_device_command.call_args.kwargs["cfg"]
+
+
+async def test_s1_pro_dock_selects_follow_its_app():
+    """#208: the S1 Pro gets the app's drying modes instead of Dry Duration, its
+    auto-empty frequency is by task or by area, and it washes by area only, so it
+    has no Wash Frequency Mode."""
+    selects = await _dock_selects(
+        "T2080A",
+        {
+            "dry": {"cfg": "POWERFUL", "duration": {"level": "LONG"}},
+            "collectdust": {"cfg": "ONCE", "mode": "BY_AREA", "area": 35},
+        },
+    )
+    assert "dry_duration" not in selects
+    assert "wash_frequency_mode" not in selects
+
+    dry_mode = selects["dry_mode"]
+    assert dry_mode.options == ["Powerful", "Standard", "Quick"]
+    assert dry_mode.current_option == "Powerful"
+    await dry_mode.async_select_option("Quick")
+    assert _sent_cfg(dry_mode)["dry"] == {"cfg": "QUICK", "duration": {"level": "MEDIUM"}}
+
+    auto_empty_mode = selects["auto_empty_mode"]
+    assert auto_empty_mode.options == ["Every Task", "By Area"]
+    assert auto_empty_mode.current_option == "By Area"
+    await auto_empty_mode.async_select_option("Every Task")
+    assert _sent_cfg(auto_empty_mode)["collectdust"] == {
+        "cfg": "ONCE",
+        "mode": "BY_TASK",
+        "area": 35,
+    }
+
+
+async def test_other_docks_keep_dry_duration_and_timed_auto_empty():
+    """Docks without an S1 Pro-style config keep the X-series choices."""
+    selects = await _dock_selects(
+        "T2351",
+        {
+            "dry": {"duration": {"level": "MEDIUM"}},
+            "collectdust_v2": {"sw": {"value": True}, "mode": {"value": "SMART"}},
+        },
+    )
+    assert "dry_mode" not in selects
+    assert selects["dry_duration"].current_option == "3h"
+    assert selects["wash_frequency_mode"].options == ["ByRoom", "ByTime", "ByArea"]
+
+    auto_empty_mode = selects["auto_empty_mode"]
+    assert auto_empty_mode.options == ["Smart", "15 min", "30 min", "45 min", "60 min"]
+    assert auto_empty_mode.current_option == "Smart"
+
+
 # ---------------------------------------------------------------------------
 # MapSelectEntity — map switching + learn-as-seen discovery
 # ---------------------------------------------------------------------------
